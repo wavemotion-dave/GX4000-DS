@@ -1,0 +1,1238 @@
+// =====================================================================================
+// Copyright (c) 2026 Dave Bernazzani (wavemotion-dave)
+//
+// Copying and distribution of this emulator, its source code and associated
+// readme files, with or without modification, are permitted in any medium without
+// royalty provided this copyright notice is used and wavemotion-dave and Marat
+// Fayzullin (Z80 core) are thanked profusely.
+//
+// The GX4000-DS emulator is offered as-is, without any warranty. Please see readme.md
+// =====================================================================================
+#include <nds.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fat.h>
+#include <dirent.h>
+
+#include "GX4000.h"
+#include "CRC32.h"
+#include "cpu/z80/Z80_interface.h"
+#include "AmsUtils.h"
+#include "printf.h"
+
+u8  portA               __attribute__((section(".dtcm"))) = 0x00;
+u8  portB               __attribute__((section(".dtcm"))) = 0xFF;
+u8  portC               __attribute__((section(".dtcm"))) = 0x00;
+u8  portDIR             __attribute__((section(".dtcm"))) = 0x00;
+
+u32 last_file_size      __attribute__((section(".dtcm"))) = 0;
+u32 scanline_count      __attribute__((section(".dtcm"))) = 1;
+
+u8 MMR                  __attribute__((section(".dtcm"))) = 0x00;
+u8 RMR                  __attribute__((section(".dtcm"))) = 0x00;
+u8 PENR                 __attribute__((section(".dtcm"))) = 0x00;
+u8 UROM                 __attribute__((section(".dtcm"))) = 0x00;
+
+u8 INK[17]              __attribute__((section(".dtcm"))) = {0};
+u32 border_color        __attribute__((section(".dtcm"))) = 0;
+u8 CRTC[0x20]           __attribute__((section(".dtcm"))) = {0};
+u8 CRT_Idx              __attribute__((section(".dtcm"))) = 0;
+u8 inks_changed         __attribute__((section(".dtcm"))) = 0;
+u16 refresh_tstates     __attribute__((section(".dtcm"))) = 0;
+u8 ink_map[256]         __attribute__((section(".dtcm"))) = {0};
+u8 max_offset_y         __attribute__((section(".dtcm"))) = 0;
+
+u8 *CartBankPtr[32] = {0}; // The 32 banks of 16K ROM cart chunks
+
+u32  pre_inked_mode0[256] __attribute__((section(".dtcm"))) = {0};
+u32  pre_inked_mode1[256] __attribute__((section(".dtcm"))) = {0};
+u32  pre_inked_mode2c[256]  = {0};  // Not used often enough to soak up fast memory
+
+static void plus_update_palette(u8 index);
+
+u8 CRTC_MASKS[0x20] __attribute__((section(".dtcm"))) = {0xFF, 0xFF, 0xFF, 0xFF,
+                                                         0x7F, 0x1F, 0x7F, 0x7F,
+                                                         0xF3, 0x1F, 0x7F, 0x1F,
+                                                         0x3F, 0xFF, 0x3F, 0xFF,
+                                                         0x3F, 0xFF, 0x00, 0x00,
+                                                         0x00, 0x00, 0x00, 0x00,
+                                                         0x00, 0x00, 0x00, 0x00,
+                                                         0x00, 0x00, 0x00, 0x00};
+
+s16 CPU_ADJUST[] __attribute__((section(".dtcm"))) = {0, 1, 2, 0, -2, -1, 0}; // Extra 0 here for old configs...
+
+static u8 plus_asic_unlocked = 0;
+static u8 plus_register_page = 0;
+static u8 plus_unlock_pos = 0;
+static u8 plus_cart_bank = 0;
+static u8 plus_lower_rom_segment = 0;
+static u8 plus_asic_ram[0x4000];
+static s16 plus_sprite_x[16];
+static s16 plus_sprite_y[16];
+static u8 plus_sprite_mag_x[16];
+static u8 plus_sprite_mag_y[16];
+static u16 plus_sprite_active = 0;
+static u8 plus_palette_index[32];
+static u8 plus_raster_line = 0;
+static u16 plus_raster_vpos = 0;
+static u8 plus_split_line = 0;
+static u16 plus_split_address = 0;
+static u8 plus_sscr = 0;
+static u16 plus_dma_address[3];
+static u16 plus_dma_repeat[3];
+static u16 plus_dma_loop_count[3];
+static u16 plus_dma_pause[3];
+static u8 plus_dma_prescaler[3];
+
+static const u8 plus_unlock_sequence[14] =
+    {0xFF, 0x77, 0xB3, 0x51, 0xA8, 0xD4, 0x62, 0x39, 0x9C, 0x46, 0x2B, 0x15, 0x8A, 0xCD};
+
+static u8 plus_color_index(u8 color)
+{
+    u8 *palette = &plus_asic_ram[0x2400 + color * 2];
+    u8 red = (((palette[0] >> 4) & 0x0F) * 7 + 7) / 15;
+    u8 green = ((palette[1] & 0x0F) * 7 + 7) / 15;
+    u8 blue = ((palette[0] & 0x0F) * 3 + 7) / 15;
+    return (red << 5) | (green << 2) | blue;
+}
+
+
+extern u8 CPC_palette[32 * 3];
+
+static u8 plus_legacy_color_level(u8 value)
+{
+    if (value == 0) return 0;
+    if (value < 0xC0) return 6;
+    return 15;
+}
+
+static void plus_update_legacy_palette(u8 pen, u8 color)
+{
+    u8 *rgb = &CPC_palette[color * 3];
+
+    u8 red   = plus_legacy_color_level(rgb[0]);
+    u8 green = plus_legacy_color_level(rgb[1]);
+    u8 blue  = plus_legacy_color_level(rgb[2]);
+
+    plus_asic_ram[0x2400 + pen * 2] = (red << 4) | blue;
+    plus_asic_ram[0x2401 + pen * 2] = green;
+
+    plus_update_palette(pen);
+}
+
+
+static void plus_update_palette(u8 color)
+{
+    plus_palette_index[color] = plus_color_index(color);
+    if (color < 17)
+    {
+        INK[color] = plus_palette_index[color];
+        if (color == 16)
+        {
+            border_color = (INK[16] << 24) | (INK[16] << 16) | (INK[16] << 8) | INK[16];
+        }
+        inks_changed = 1;
+    }
+}
+
+static void plus_enable_asic(void)
+{
+    for (u8 color = 0; color < 32; color++)
+    {
+        u16 current;
+        if (color < 17)
+        {
+            current = BG_PALETTE[INK[color] & 0x1F];
+        }
+        else
+        {
+            current = BG_PALETTE[color];
+        }
+
+        u8 red = current & 0x1F;
+        u8 green = (current >> 5) & 0x1F;
+        u8 blue = (current >> 10) & 0x1F;
+        plus_asic_ram[0x2400 + color * 2] = ((red >> 1) << 4) | (blue >> 1);
+        plus_asic_ram[0x2401 + color * 2] = green >> 1;
+    }
+
+    for (u16 index = 0; index < 256; index++)
+    {
+        u8 red = (index >> 5) & 7;
+        u8 green = (index >> 2) & 7;
+        u8 blue = index & 3;
+        BG_PALETTE[index] = RGB15((red * 31 + 3) / 7,
+                                  (green * 31 + 3) / 7,
+                                  (blue * 31 + 1) / 3);
+    }
+
+    for (u8 color = 0; color < 32; color++)
+        plus_palette_index[color] = plus_color_index(color);
+    for (u8 pen = 0; pen < 17; pen++) INK[pen] = plus_palette_index[pen];
+    border_color = (INK[16] << 24) | (INK[16] << 16) | (INK[16] << 8) | INK[16];
+    inks_changed = 1;
+}
+
+// The 14-byte key locks the ASIC; a following 0xEE unlocks it.
+static void plus_asic_lock_write(u8 value)
+{
+    if (value == 0)
+    {
+        plus_unlock_pos = 0;
+        return;
+    }
+
+    if (plus_unlock_pos < sizeof(plus_unlock_sequence))
+    {
+        if (value == plus_unlock_sequence[plus_unlock_pos])
+        {
+            if (++plus_unlock_pos == sizeof(plus_unlock_sequence) && plus_asic_unlocked)
+            {
+                plus_asic_unlocked = 0;
+                plus_register_page = 0;
+            }
+        }
+        else
+        {
+            plus_unlock_pos = (value == plus_unlock_sequence[0]) ? 1 : 0;
+        }
+        return;
+    }
+
+    if (value == 0xEE && !plus_asic_unlocked)
+    {
+        plus_asic_unlocked = 1;
+        plus_enable_asic();
+    }
+    plus_unlock_pos = 0;
+}
+
+u8 amstrad_asic_read(u16 address, u8 *value)
+{
+    if (amstrad_mode != MODE_CPR || !plus_asic_unlocked || !plus_register_page ||
+        address < 0x4000 || address >= 0x8000)
+    {
+        return 0;
+    }
+
+    u16 offset = address - 0x4000;
+    *value = plus_asic_ram[offset];
+    if (address < 0x5000)
+    {
+        *value &= 0x0F;
+    }
+    else if (address >= 0x6000 && address <= 0x607F)
+    {
+        switch (address & 3)
+        {
+            case 1: *value &= 0x03; break;
+            case 3: *value &= 0x01; break;
+        }
+    }
+    else if (address >= 0x6400 && address <= 0x643F && (address & 1))
+    {
+        *value &= 0x0F;
+    }
+    return 1;
+}
+
+u8 amstrad_asic_write(u16 address, u8 value)
+{
+    if (!plus_asic_unlocked || !plus_register_page || address < 0x4000 || address >= 0x8000)
+    {
+        return 0;
+    }
+
+    u16 offset = address - 0x4000;
+    u8 old_dma_status = plus_asic_ram[0x2C0F];
+    plus_asic_ram[offset] = value;
+    if (address < 0x5000)
+    {
+        plus_asic_ram[offset] = value & 0x0F;
+    }
+    else if (address >= 0x6000 && address <= 0x607F)
+    {
+        u8 sprite = (address - 0x6000) >> 3;
+        switch (address & 7)
+        {
+            case 0:
+            case 1:
+                if (address & 1) plus_asic_ram[offset] &= 0x03;
+                plus_sprite_x[sprite] = ((plus_asic_ram[0x2000 + sprite * 8 + 1] & 3) << 8) |
+                                         plus_asic_ram[0x2000 + sprite * 8];
+                if (plus_sprite_x[sprite] >= 0x300) plus_sprite_x[sprite] -= 0x400;
+                break;
+            case 2:
+            case 3:
+                if (address & 1) plus_asic_ram[offset] &= 0x01;
+                plus_sprite_y[sprite] = ((plus_asic_ram[0x2000 + sprite * 8 + 3] & 1) << 8) |
+                                         plus_asic_ram[0x2000 + sprite * 8 + 2];
+                if (plus_sprite_y[sprite] >= 0x100) plus_sprite_y[sprite] -= 0x200;
+                break;
+            case 4:     // Only offset 4 is the magnification register. Offsets 5-7 are unused padding.
+            {
+                u8 mag_x = (value >> 2) & 3;
+                u8 mag_y = value & 3;
+                plus_sprite_mag_x[sprite] = (mag_x == 3) ? 4 : mag_x;
+                plus_sprite_mag_y[sprite] = (mag_y == 3) ? 4 : mag_y;
+                if (plus_sprite_mag_x[sprite] && plus_sprite_mag_y[sprite])
+                    plus_sprite_active |= (1 << sprite);
+                else
+                    plus_sprite_active &= ~(1 << sprite);
+                break;
+            }
+            default:    // Offsets 5-7: unused. Games that write a whole 8-byte sprite block (zeros in 5-7) must not disable the sprite.
+                break;
+        }
+    }
+    else if (address >= 0x6400 && address <= 0x643F)
+    {
+        if (address & 1) plus_asic_ram[offset] &= 0x0F;
+        plus_update_palette((address - 0x6400) >> 1);
+    }
+    else if (address >= 0x6800 && address <= 0x6804)
+    {
+        switch (address)
+        {
+            case 0x6800: plus_raster_line = value; break;
+            case 0x6801: plus_split_line = value; break;
+            case 0x6802: plus_split_address = (plus_split_address & 0x00FF) | ((u16)value << 8); break;
+            case 0x6803: plus_split_address = (plus_split_address & 0x3F00) | value; break;
+            case 0x6804: plus_sscr = value; break;
+        }
+    }
+    else if (address >= 0x6C00 && address <= 0x6C0F)
+    {
+        switch (address)
+        {
+            case 0x6C00:
+            case 0x6C01:
+                plus_dma_address[0] = plus_asic_ram[0x2C00] | (plus_asic_ram[0x2C01] << 8);
+                plus_asic_ram[0x2C0F] &= ~0x01;
+                break;
+            case 0x6C02:
+                plus_dma_prescaler[0] = value + 1;
+                break;
+            case 0x6C04:
+            case 0x6C05:
+                plus_dma_address[1] = plus_asic_ram[0x2C04] | (plus_asic_ram[0x2C05] << 8);
+                plus_asic_ram[0x2C0F] &= ~0x02;
+                break;
+            case 0x6C06:
+                plus_dma_prescaler[1] = value + 1;
+                break;
+            case 0x6C08:
+            case 0x6C09:
+                plus_dma_address[2] = plus_asic_ram[0x2C08] | (plus_asic_ram[0x2C09] << 8);
+                plus_asic_ram[0x2C0F] &= ~0x04;
+                break;
+            case 0x6C0A:
+                plus_dma_prescaler[2] = value + 1;
+                break;
+            case 0x6C0F:
+            {
+                u8 status = old_dma_status;
+                status &= ~(value & 0x70);
+                plus_asic_ram[0x2C0F] = (status & 0xF8) | (value & 0x07);
+                break;
+            }
+        }
+    }
+    return 1;
+}
+
+// ---------------------------------------------------------------------------------------
+// ASIC interrupt controller.
+//
+// Real hardware keeps an interrupt request pending until the Z80 acknowledges it, and
+// the vector (IVR & 0xF8 | source) is generated at ACKNOWLEDGE time from whatever is
+// pending then - not from whatever raised the request first. Sources and vectors:
+//    Raster (52-line counter OR the PRI line) = 6, DMA0 = 4, DMA1 = 2, DMA2 = 0
+// Raster has the highest priority; DMA0 is the lowest (assumption - see CPCWiki notes
+// on the Plus IM2 vector behavior).
+//
+// We track the pending sources in a mask. The request is raised by the CRTC (raster) or
+// the DMA engine and handed to the Z80 by amstrad_asic_deliver_irq(). If interrupts are
+// disabled the request simply stays pending and fires on the next EI / RETI, just as the
+// real INT line would stay asserted.
+// ---------------------------------------------------------------------------------------
+#define ASIC_SRC_RASTER   0x01
+#define ASIC_SRC_DMA0     0x02
+#define ASIC_SRC_DMA1     0x04
+#define ASIC_SRC_DMA2     0x08
+
+// Extra T-states (past the mid-scanline point where the CRTC is stepped) that a raised
+// interrupt is held before the Z80 sees it. 0 = hand it over immediately (the original
+// timing). The ASIC acts on the leading edge of HSYNC which is roughly 56 T-states later
+// at the usual R2=46, so a value up to ~56 is the 'hardware-like' direction. Range 0-127.
+u8 plus_irq_latency = 0;
+
+static u8 plus_irq_pending = 0;      // Bitmask of ASIC_SRC_xxx waiting for the Z80
+
+static void plus_irq_raise(u8 source)
+{
+    plus_irq_pending |= source;
+    if (CPU.IRequest == INT_NONE) CPU.IRequest = 0;   // Marker: INT line asserted (vector is made at acknowledge)
+}
+
+// Called from IntZ80() when the Z80 accepts a maskable interrupt. Returns the vector.
+u16 amstrad_asic_acknowledge(u16 vector)
+{
+    if (amstrad_mode != MODE_CPR || !plus_asic_unlocked || !plus_irq_pending) return vector;
+
+    u8 cause;
+    if      (plus_irq_pending & ASIC_SRC_RASTER) {cause = 6; plus_irq_pending &= ~ASIC_SRC_RASTER;}
+    else if (plus_irq_pending & ASIC_SRC_DMA2)   {cause = 0; plus_irq_pending &= ~ASIC_SRC_DMA2;}
+    else if (plus_irq_pending & ASIC_SRC_DMA1)   {cause = 2; plus_irq_pending &= ~ASIC_SRC_DMA1;}
+    else                                         {cause = 4; plus_irq_pending &= ~ASIC_SRC_DMA0;}
+
+    // Anything still waiting keeps the INT line asserted - it will fire again at the next EI/RETI
+    if (plus_irq_pending) CPU.IRequest = 0;
+
+    vector = (plus_asic_ram[0x2805] & 0xF8) | cause;
+    return vector;
+}
+
+// Hand any pending request to the Z80 if it will take it.
+void amstrad_asic_deliver_irq(void)
+{
+    if (plus_irq_pending && (CPU.IFF & IFF_1))
+    {
+        IntZ80(&CPU, CPU.IRequest);
+    }
+}
+
+static void plus_asic_interrupt(u8 cause)
+{
+    // The DCSR (&6C0F) raster flag follows the last interrupt cause just as before
+    if (cause == 6) plus_asic_ram[0x2C0F] |= 0x80;
+    else            plus_asic_ram[0x2C0F] &= ~0x80;
+
+    switch (cause)
+    {
+        case 6:  plus_irq_raise(ASIC_SRC_RASTER); break;
+        case 4:  plus_irq_raise(ASIC_SRC_DMA0);   break;
+        case 2:  plus_irq_raise(ASIC_SRC_DMA1);   break;
+        default: plus_irq_raise(ASIC_SRC_DMA2);   break;
+    }
+}
+
+void amstrad_asic_interrupt(u8 cause)
+{
+    if (amstrad_mode == MODE_CPR && plus_asic_unlocked)
+    {
+        plus_asic_interrupt(cause);
+    }
+    else
+    {
+        CPU.IRequest = INT_RST38;
+        IntZ80(&CPU, CPU.IRequest);
+    }
+}
+
+static void plus_dma_step(u8 channel)
+{
+    u8 *status = &plus_asic_ram[0x2C0F];
+    if (!(*status & (1 << channel))) return;
+
+    if (plus_dma_address[channel] & 1) plus_dma_address[channel]++;
+    if (plus_dma_pause[channel])
+    {
+        if (--plus_dma_prescaler[channel] == 0)
+        {
+            plus_dma_pause[channel]--;
+            plus_dma_prescaler[channel] = plus_asic_ram[0x2C02 + channel * 4] + 1;
+        }
+        return;
+    }
+
+    u16 address = plus_dma_address[channel];
+    u16 command = RAM_Memory[address] | (RAM_Memory[(u16)(address + 1)] << 8);
+    u16 next_address = address + 2;
+    switch (command & 0xF000)
+    {
+        case 0x0000:
+        {
+            u8 ay_index = myAY.ayRegIndex;
+            ay38910IndexW((command >> 8) & 0x0F, &myAY);
+            ay38910DataW(command & 0xFF, &myAY);
+            ay38910IndexW(ay_index, &myAY);
+            break;
+        }
+        case 0x1000:
+            plus_dma_pause[channel] = (command & 0x0FFF) - 1;
+            break;
+        case 0x2000:
+            plus_dma_repeat[channel] = address;
+            plus_dma_loop_count[channel] = command & 0x0FFF;
+            break;
+        case 0x4000:
+            if ((command & 0x0001) && plus_dma_loop_count[channel])
+            {
+                next_address = plus_dma_repeat[channel] + 2;
+                plus_dma_loop_count[channel]--;
+            }
+            if (command & 0x0010)
+            {
+                *status |= 0x40 >> channel;
+                plus_asic_interrupt((2 - channel) << 1);   // DMA0=vector 4, DMA1=2, DMA2=0
+            }
+            if (command & 0x0020) *status &= ~(1 << channel);
+            break;
+    }
+    plus_dma_address[channel] = next_address;
+}
+
+static void plus_dma_scanline(void)
+{
+    if (amstrad_mode != MODE_CPR || !plus_asic_unlocked) return;
+    plus_dma_step(0);
+    plus_dma_step(1);
+    plus_dma_step(2);
+}
+
+u8 amstrad_asic_raster_irq_active(void)
+{
+    return amstrad_mode == MODE_CPR && plus_asic_unlocked && plus_raster_line != 0;
+}
+
+void amstrad_asic_reset_raster(void)
+{
+    plus_raster_vpos = 0;
+}
+
+void amstrad_asic_check_raster(void)
+{
+    if (amstrad_mode != MODE_CPR || !plus_asic_unlocked) return;
+
+    if (plus_raster_line != 0 && plus_raster_vpos == plus_raster_line)
+    {
+        plus_asic_interrupt(6);
+    }
+    plus_raster_vpos++;
+}
+
+u8 amstrad_asic_split_address(u32 line, u32 raster, u16 *address)
+{
+    if (amstrad_mode == MODE_CPR && plus_asic_unlocked && plus_split_line != 0 &&
+        ((((line & 31) << 3) | (raster & 7)) == plus_split_line))
+    {
+        *address = plus_split_address;
+        return 1;
+    }
+    return 0;
+}
+
+u8 amstrad_asic_vscroll(void)
+{
+    return (amstrad_mode == MODE_CPR && plus_asic_unlocked) ? ((plus_sscr >> 4) & 7) : 0;
+}
+
+u8 amstrad_asic_sscr(void)
+{
+    return (amstrad_mode == MODE_CPR && plus_asic_unlocked) ? plus_sscr : 0;
+}
+
+ITCM_CODE void amstrad_render_sprites(u8 *line, int y)
+{
+    if (!plus_asic_unlocked || !plus_sprite_active || y < 0 || y >= 256) return;
+
+    u16 *line16 = (u16 *)line;
+    int max_x = (CRTC[3] & 1) ? 508 : 512;
+
+    for (int sprite = 15; sprite >= 0; sprite--)
+    {
+        if (!(plus_sprite_active & (1 << sprite))) continue;
+
+        u8 mag_x = plus_sprite_mag_x[sprite];
+        u8 mag_y = plus_sprite_mag_y[sprite];
+
+        int source_y = y - plus_sprite_y[sprite];
+
+        if (!mag_x || !mag_y || source_y < 0 ||
+            source_y >= 16 * mag_y) continue;
+
+        source_y /= mag_y;
+
+        int sprite_x = plus_sprite_x[sprite];
+        int left = sprite_x / 2;
+        int width = 8 * mag_x;
+
+        const u8 *src = &plus_asic_ram[(sprite << 8) +
+                                       (source_y << 4)];
+
+        const u8 *pal = &plus_palette_index[16];
+
+        int x = 0;
+
+        // Handle odd starting pixel.
+        if (left & 1)
+        {
+            int dest_x = left;
+
+            if (dest_x >= 0 && dest_x < max_x)
+            {
+                u8 color = src[0] & 0x0F;
+
+                if (color)
+                {
+                    u16 *p = &line16[dest_x >> 1];
+                    *p = (*p & 0x00FF) | ((u16)pal[color] << 8);
+                }
+            }
+
+            x++;
+            left++;
+        }
+
+        // Source pixel position, in half-pixel units.
+        int source_pos = (sprite_x & 2) ? 2 : 0;
+
+        for (; x + 1 < width; x += 2)
+        {
+            int dest_x = left + x - ((sprite_x / 2) & 1);
+
+            if (dest_x < 0 || dest_x + 1 >= max_x)
+            {
+                source_pos += 4;
+                continue;
+            }
+
+            u8 c0 = src[source_pos / mag_x] & 0x0F;
+            u8 c1 = src[(source_pos + 2) / mag_x] & 0x0F;
+
+            source_pos += 4;
+
+            if (c0 | c1)
+            {
+                u16 *p = &line16[dest_x >> 1];
+
+                if (c0 && c1)
+                {
+                    *p = pal[c0] | ((u16)pal[c1] << 8);
+                }
+                else
+                {
+                    u16 value = *p;
+
+                    if (c0) value = (value & 0xFF00) | pal[c0];
+                    if (c1) value = (value & 0x00FF) | ((u16)pal[c1] << 8);
+
+                    *p = value;
+                }
+            }
+        }
+
+        // Trailing pixel.
+        if (x < width)
+        {
+            int dest_x = left + x - ((sprite_x / 2) & 1);
+
+            if (dest_x >= 0 && dest_x < max_x)
+            {
+                u8 color = src[source_pos / mag_x] & 0x0F;
+
+                if (color)
+                {
+                    u16 *p = &line16[dest_x >> 1];
+
+                    if (dest_x & 1)
+                        *p = (*p & 0x00FF) | ((u16)pal[color] << 8);
+                    else
+                        *p = (*p & 0xFF00) | pal[color];
+                }
+            }
+        }
+    }
+}
+
+
+void compute_pre_inked(u8 mode)
+{
+    if (mode == 0) // Mode 0
+    {
+        for (int pixel=0; pixel < 256; pixel++)
+        {
+            u8 pixel0 = INK[((pixel & 0x80) >> 7) | ((pixel & 0x20) >> 3) | ((pixel & 0x08) >> 2) | ((pixel & 0x02) << 2)];
+            u8 pixel1 = INK[((pixel & 0x40) >> 6) | ((pixel & 0x10) >> 2) | ((pixel & 0x04) >> 1) | ((pixel & 0x01) << 3)];
+            pre_inked_mode0[pixel] = (pixel1 << 24) | (pixel1 << 16) | (pixel0 << 8) | (pixel0 << 0);
+        }
+    }
+    if (mode == 1) // Mode 1
+    {
+        for (int pixel=0; pixel < 256; pixel++)
+        {
+            u8 pixel0 = INK[((pixel & 0x80) >> 7) | ((pixel & 0x08) >> 2)];
+            u8 pixel1 = INK[((pixel & 0x40) >> 6) | ((pixel & 0x04) >> 1)];
+            u8 pixel2 = INK[((pixel & 0x20) >> 5) | ((pixel & 0x02) >> 0)];
+            u8 pixel3 = INK[((pixel & 0x10) >> 4) | ((pixel & 0x01) << 1)];
+            pre_inked_mode1[pixel] = (pixel3 << 24) | (pixel2 << 16) | (pixel1 << 8) | (pixel0 << 0);
+        }
+    }
+    else if (mode == 2) // Mode 2
+    {
+        for (int pixel=0; pixel < 256; pixel++)
+        {
+            u8 pixel0 = INK[((pixel & 0x80) >> 7)];
+            u8 pixel1 = INK[((pixel & 0x40) >> 6)];
+            u8 pixel2 = INK[((pixel & 0x20) >> 5)];
+            u8 pixel3 = INK[((pixel & 0x10) >> 4)];
+            u8 pixel4 = INK[((pixel & 0x08) >> 3)];
+            u8 pixel5 = INK[((pixel & 0x04) >> 2)];
+            u8 pixel6 = INK[((pixel & 0x02) >> 1)];
+            u8 pixel7 = INK[((pixel & 0x01) >> 0)];
+
+            pre_inked_mode2c[pixel] = ((pixel7 | pixel6) << 24) | ((pixel5 | pixel4) << 16) | ((pixel3 | pixel2) <<  8) | ((pixel1 | pixel0) <<  0);
+        }
+    }
+}
+
+void CartLoad(void)
+{
+    u8 *cart_buffer = (u8 *) CartBuffer;
+
+    memset(cart_buffer, 0x00, (512 * 1024)); // Nothing out there to start...
+
+    if ((ROM_Memory[0] == 'R') && (ROM_Memory[1] == 'I') && (ROM_Memory[2] == 'F') && (ROM_Memory[3] == 'F') &&
+        (ROM_Memory[8] == 'A') && (ROM_Memory[9] == 'M') && (ROM_Memory[10] == 'S') && (ROM_Memory[11] == '!'))
+    {
+        u32 total_len = (ROM_Memory[7] << 24) | (ROM_Memory[6] << 16) | (ROM_Memory[5] << 8) | (ROM_Memory[4] << 0);
+
+        // ---------------------------------------------------------------------------
+        // Set the 32 banks of CART memory. Not all banks need to be present and will
+        // contain 0x00 values for any part of the cart not present in the .CPR file
+        // ---------------------------------------------------------------------------
+        for (u8 bank=0; bank<32; bank++)
+        {
+            CartBankPtr[bank] = (u8 *) (cart_buffer + (0x4000 * bank));
+        }
+
+        u32 idx = 0x0C; // The first chunk is here...
+
+        while (idx < (total_len-4))
+        {
+            if ((ROM_Memory[idx] == 'c') && (ROM_Memory[idx+1] == 'b'))
+            {
+                u8  bank        = ((ROM_Memory[idx+2] - '0') * 10) + (ROM_Memory[idx+3] - '0');
+                u16 chunk_size  = (ROM_Memory[idx+5] << 8) | (ROM_Memory[idx+4] << 0);
+                for (int i=0; i<chunk_size; i++)
+                {
+                    CartBankPtr[bank][i] = ROM_Memory[idx+8+i];
+                }
+                idx += 8 + chunk_size;
+            }
+            else break;
+        }
+    }
+}
+
+
+// -Address-     0      1      2      3      4      5      6      7
+// 0000-3FFF   RAM_0  RAM_0  RAM_4  RAM_0  RAM_0  RAM_0  RAM_0  RAM_0
+// 4000-7FFF   RAM_1  RAM_1  RAM_5  RAM_3  RAM_4  RAM_5  RAM_6  RAM_7
+// 8000-BFFF   RAM_2  RAM_2  RAM_6  RAM_2  RAM_2  RAM_2  RAM_2  RAM_2
+// C000-FFFF   RAM_3  RAM_7  RAM_7  RAM_7  RAM_3  RAM_3  RAM_3  RAM_3
+ITCM_CODE void ConfigureMemory(void)
+{
+    u8 *LROM_Ptr;
+    u8 *UROM_Ptr;
+
+    // ------------------------------------------------------------
+    // CPC+ / GX4000 cartridge ROM selection.
+    // ------------------------------------------------------------
+    if (UROM & 0x80)      UROM_Ptr = CartBankPtr[UROM & 0x1F];
+    else if (UROM == 7)   UROM_Ptr = CartBankPtr[3];
+    else                  UROM_Ptr = CartBankPtr[1];
+
+    LROM_Ptr = CartBankPtr[plus_cart_bank & 0x07];
+
+    // ------------------------------------------------------------
+    // GX4000 has 64K RAM. No RAM banking.
+    // ------------------------------------------------------------
+    MemoryMapR[0] = RAM_Memory;
+    MemoryMapR[1] = RAM_Memory;
+    MemoryMapR[2] = RAM_Memory;
+    MemoryMapR[3] = RAM_Memory;
+
+    MemoryMapW[0] = RAM_Memory;
+    MemoryMapW[1] = RAM_Memory;
+    MemoryMapW[2] = RAM_Memory;
+    MemoryMapW[3] = RAM_Memory;
+
+    // Upper ROM.
+    if (!(RMR & 0x08))
+    {
+        MemoryMapR[3] = UROM_Ptr - 0xC000;
+    }
+
+    // Lower cartridge ROM.
+    // The ASIC register page is independently decoded at 4000-7FFF.
+    if ((amstrad_mode == MODE_CPR) && !(RMR & 0x04))
+    {
+        MemoryMapR[plus_lower_rom_segment & 3] = LROM_Ptr - (0x4000 * (plus_lower_rom_segment & 3));
+    }
+}
+
+static inline void update_psg_bus(void)
+{
+    switch (portC & 0xC0)
+    {
+        case 0x80: // AY Data Write
+            ay38910DataW(portA, &myAY);
+            break;
+        case 0xC0: // AY Register Select
+            if (portA < 16) ay38910IndexW(portA & 0x0F, &myAY);
+            break;
+    }
+}
+
+
+// -------------------------------------------------------------------------------------------
+// The CRTC and Joystick is read here... as well as the 'Pause' button on the console itself.
+// -------------------------------------------------------------------------------------------
+ITCM_CODE unsigned char cpu_readport_ams(register unsigned short Port)
+{
+    extern u8 pause_pressed;
+    // -------------------------------------
+    // We are loosely emulating CRTC Type 3
+    // -------------------------------------
+    if ((Port & 0x4200) == 0x0200) // CRTC Read
+    {
+        // ---------------------------------------------------------------
+        // CRTC 3 - both Status and Register reads return the Registers
+        // CRTC 3 uses an odd mapping of Index to Registers on read-back
+        // ---------------------------------------------------------------
+        switch (CRT_Idx & 0x07)
+        {
+            case 0x00:  return CRTC[16];
+            case 0x01:  return CRTC[17];
+            case 0x02:  return CRTC[10];
+            case 0x03:  return CRTC[11];
+            case 0x04:  return CRTC[12];
+            case 0x05:  return CRTC[13];
+            case 0x06:  return CRTC[14];
+            case 0x07:  return CRTC[15];
+        }
+    }
+
+    if (!(Port & 0x0800)) // PPI - PSG
+    {
+        switch ((Port >> 8) & 0x03)
+        {
+            case 0: // 0xF4xx (Port A)
+                if ((portDIR & 0x10) == 0) // Port A is Output -> returns output latch
+                {
+                    return portA;
+                }
+                if ((portC & 0xC0) == 0x40) // PSG Read Mode active
+                {
+                    if (myAY.ayRegIndex == 0x0E) // Keyboard/Joystick on PSG reg14
+                    {
+                        // Otherwise return Keyboard bits...
+                        u8 keyBits = 0x00;
+                        
+                        switch (portC & 0xF)
+                        {
+                            case 0x03:
+                                if (pause_pressed)          keyBits |= 0x08;
+                                break;
+
+                            case 0x09:
+                                if (JoyState & JST_FIRE2)   keyBits |= 0x20;
+                                if (JoyState & JST_FIRE1)   keyBits |= 0x10;
+                                if (JoyState & JST_RIGHT)   keyBits |= 0x08;
+                                if (JoyState & JST_LEFT)    keyBits |= 0x04;
+                                if (JoyState & JST_DOWN)    keyBits |= 0x02;
+                                if (JoyState & JST_UP)      keyBits |= 0x01;
+                                break;
+                        }
+
+                        return ~keyBits;
+                    }
+                    else return 0xFF; // Port A is Input, PSG bus inactive (high-Z pulled up)
+                }
+                else // Normal register
+                {
+                    return ay38910DataR(&myAY);
+                }
+                break;
+            case 1: // 0xF5xx (Port B)
+                return portB;
+                break;
+            case 2: // 0xF6xx (Port C)
+                return portC;
+                break;
+        }
+    }
+
+    return (amstrad_mode == MODE_CPR) ? 0x79 : 0xFF;  // Plus systems return 0x79 on unused reads
+}
+
+// -----------------------------------------------------------------------------
+// #BCXX    %x0xxxx00 xxxxxxxx  6845 CRTC Index - Write
+// #BDXX    %x0xxxx01 xxxxxxxx  6845 CRTC Data Out - Write
+// #BEXX    %x0xxxx10 xxxxxxxx  6845 CRTC Status (as far as supported) - Read
+// #BFXX    %x0xxxx11 xxxxxxxx  6845 CRTC Data In (as far as supported) - Read
+// -----------------------------------------------------------------------------
+
+ITCM_CODE void cpu_writeport_ams(register unsigned short Port,register unsigned char Value)
+{
+    if (!(Port & 0x0800)) // PPI / PSG
+    {
+        switch ((Port >> 8) & 0x03)
+        {
+            case 0x00:
+                portA = Value;
+                if ((portC & 0xC0) == 0x80) // AY Data Write into Register
+                {
+                    ay38910DataW(portA, &myAY);
+                }
+
+                if ((portC & 0xC0) == 0xC0) // AY Register Select
+                {
+                    if (portA < 16) ay38910IndexW(portA & 0xF, &myAY);
+                }
+                break;
+
+            case 0x02:
+                portC = Value;
+
+                // PortC high bits:
+                // 0 0   Inactive
+                // 0 1   Read from selected PSG register.When function is set, the PSG will make the register data available to PPI Port A
+                // 1 0   Write to selected PSG register. When set, the PSG will take the data at PPI Port A and write it into the selected PSG register
+                // 1 1   Select PSG register. When set, the PSG will take the data at PPI Port A and select a register
+                if (portC & 0xC0) // Is this a PSG access?
+                {
+                    update_psg_bus();
+                }
+                break;
+
+            case 0x03:  // PPI Control
+                if ((Value & 0x80) == 0) // Bit Control
+                {
+                    u8 bit = (Value & 0x0E) >> 1;
+                    if (Value & 1) // Set
+                    {
+                        portC |= (1 << bit);
+                    }
+                    else // Clear
+                    {
+                        portC &= ~(1 << bit);
+                    }
+                    
+                    update_psg_bus();
+                }
+                else // Port Direction...
+                {
+                    // CPC will clear the latch on a direction change of PortA
+                    if ((portDIR & 0x10) != (Value & 0x10))
+                    {
+                        //portC = 0x00;
+                    }
+                    portDIR = Value;
+                }
+                break;
+            }
+    }
+
+    if (!(Port & 0x4000)) // CRTC
+    {
+        switch ((Port >> 8) & 0x03)
+        {
+            case 0x00:
+                if (amstrad_mode == MODE_CPR) plus_asic_lock_write(Value);
+                CRT_Idx = Value & 0x1F;
+                break;
+
+            case 0x01:
+                crtc_write_register(CRT_Idx, Value & CRTC_MASKS[CRT_Idx]);
+                break;
+        }
+    }
+
+    if ((Port & 0xC000 ) == 0x4000) // Video Gate Array
+    {
+        switch ((Value >> 6) & 0x03)
+        {
+            case 0x00:  // PENR - Pen Register
+                PENR = Value;
+                break;
+
+
+            case 0x01:  // INKR - Ink Register
+            {
+                u8 pen = (PENR & 0x10) ? 16 : (PENR & 0x0F);
+                u8 color = ink_map[Value & 0x1F];
+
+                if ((amstrad_mode == MODE_CPR) && plus_asic_unlocked)
+                {
+                    plus_update_legacy_palette(pen, color);
+                }
+                else
+                {
+                    if (INK[pen] != color)
+                    {
+                        INK[pen] = color;
+
+                        if (pen == 16)
+                            border_color = (INK[16] << 24) | (INK[16] << 16) |
+                                           (INK[16] << 8) | INK[16];
+
+                        inks_changed = 1;
+                    }
+                }
+                break;
+            }
+
+
+            case 0x02:  // RMR - ROM Map and Graphics Mode
+                if ((amstrad_mode == MODE_CPR) && plus_asic_unlocked && (Value & 0x20))
+                {
+                    u8 bank = (Value >> 3) & 3;
+                    plus_register_page = (bank == 3);
+                    plus_lower_rom_segment = plus_register_page ? 0 : bank;
+                    plus_cart_bank = Value & 0x07;
+                    ConfigureMemory();
+                }
+                else
+                {
+                    // Are we changing graphic modes?
+                    if ((RMR & 0x03) != (Value & 0x03))
+                    {
+                        inks_changed = 1; // Force ink change
+                    }
+
+                    RMR = Value;
+                    if (RMR & 0x10)
+                    {
+                        R52 = 0; // Force R52 counter to zero...
+                    }
+                    ConfigureMemory();
+                }
+                break;
+
+            case 0x03:  // MMR - RAM Memory Mapping
+                MMR = Value;
+                ConfigureMemory();
+                break;
+        }
+    }
+
+    if (!(Port & 0x2000))   //Upper ROM Number
+    {
+        UROM = Value;
+        ConfigureMemory();
+    }
+
+    return;
+}
+
+
+// ----------------------------------------------------------------------
+// Reset the emulation. Freshly decompress the contents of RAM memory
+// and setup the CPU registers exactly as the snapshot indicates. Then
+// we can start the emulation at exactly the point it left off... This
+// works fine so long as the game does not need to go back out to the
+// tape to load another segment of the game.
+// ----------------------------------------------------------------------
+void amstrad_reset(void)
+{
+    amstrad_set_palette();
+
+    plus_asic_unlocked = 0;
+    plus_irq_pending = 0;
+    plus_register_page = 0;
+    plus_unlock_pos = 0;
+    plus_cart_bank = 0;
+    plus_lower_rom_segment = 0;
+    plus_raster_line = 0;
+    plus_raster_vpos = 0;
+    plus_split_line = 0;
+    plus_split_address = 0;
+    plus_sscr = 0;
+    memset(plus_dma_address, 0, sizeof(plus_dma_address));
+    memset(plus_dma_repeat, 0, sizeof(plus_dma_repeat));
+    memset(plus_dma_loop_count, 0, sizeof(plus_dma_loop_count));
+    memset(plus_dma_pause, 0, sizeof(plus_dma_pause));
+    memset(plus_dma_prescaler, 0, sizeof(plus_dma_prescaler));
+    memset(plus_asic_ram, 0x00, sizeof(plus_asic_ram));
+    memset(plus_sprite_x, 0x00, sizeof(plus_sprite_x));
+    memset(plus_sprite_y, 0x00, sizeof(plus_sprite_y));
+    memset(plus_sprite_mag_x, 0x00, sizeof(plus_sprite_mag_x));
+    memset(plus_sprite_mag_y, 0x00, sizeof(plus_sprite_mag_y));
+    plus_sprite_active = 0;
+
+    MMR = 0x00;
+    RMR = 0x00;
+    UROM = 0x00;
+
+    ConfigureMemory();
+
+    memset(INK, 0x00, sizeof(INK));
+
+    border_color = 0;
+
+    memset(pre_inked_mode0, 0x00, sizeof(pre_inked_mode0));
+    memset(pre_inked_mode1, 0x00, sizeof(pre_inked_mode1));
+
+    memset(ink_map, 0x00, sizeof(ink_map));
+    ink_map[0x14] = 0;
+    ink_map[0x04] = 1;
+    ink_map[0x15] = 2;
+    ink_map[0x1C] = 3;
+    ink_map[0x18] = 4;
+    ink_map[0x1D] = 5;
+    ink_map[0x0C] = 6;
+    ink_map[0x05] = 7;
+
+    ink_map[0x0D] = 8;
+    ink_map[0x16] = 9;
+    ink_map[0x06] = 10;
+    ink_map[0x17] = 11;
+    ink_map[0x1E] = 12;
+    ink_map[0x00] = 13;
+    ink_map[0x1F] = 14;
+    ink_map[0x0E] = 15;
+
+    ink_map[0x07] = 16;
+    ink_map[0x0F] = 17;
+    ink_map[0x12] = 18;
+    ink_map[0x02] = 19;
+    ink_map[0x13] = 20;
+    ink_map[0x1A] = 21;
+    ink_map[0x19] = 22;
+    ink_map[0x1B] = 23;
+
+    ink_map[0x0A] = 24;
+    ink_map[0x03] = 25;
+    ink_map[0x0B] = 26;
+    ink_map[0x10] = 27;
+    ink_map[0x08] = 28;
+    ink_map[0x01] = 29;
+    ink_map[0x11] = 30;
+    ink_map[0x09] = 31;
+
+    for (int i=0; i<32; i++) CartBankPtr[i] = (u8*)0;
+
+    crtc_reset();
+
+    memset(RAM_Memory, 0x00, sizeof(RAM_Memory));
+
+    CPU.PC.W            = 0x0000;   // Z80 entry point
+    CPU.SP.W            = 0x0000;   // Z80 entry point
+    portA               = 0x00;
+    portB               = 0xFF;     // 50Hz, Amstrad, VSync set
+    portC               = 0x00;
+    portDIR             = 0x00;
+
+    scanline_count = 1;
+    refresh_tstates = 0;
+
+    // The current Color Palette
+    for (int ink=0; ink<17; ink++)
+    {
+       INK[ink] = ink_map[0];
+    }
+
+    border_color = (INK[16] << 24) | (INK[16] << 16) | (INK[16] << 8) | (INK[16] << 0);
+
+    compute_pre_inked(0);
+    compute_pre_inked(1);
+    compute_pre_inked(2);
+
+    CartLoad();
+    ConfigureMemory();
+
+    return;
+}
+
+
+// -----------------------------------------------------------------------------
+// Run the emulation for exactly 1 scanline and handle the VDP interrupt if
+// the emulation has executed the last line of the frame.
+//
+// We also process 1 line worth of Audio and render one screen line for
+// the CRTC display controller. This is a carefully choreographed dance
+// between the CRTC controller, audio processor and CPU - and as with most
+// emulation - it's not perfect. We have a few tweaks/tricks that can be
+// configured to help keep things in alignment and keep the game running.
+// -----------------------------------------------------------------------------
+ITCM_CODE u32 amstrad_run(void)
+{
+    if (file_size == 0) return 1;
+    
+    processDirectAudio();   // Grab 2 samples...
+
+    // -----------------------------------------------------------------------
+    // Execute half of the current scanline - we do this to get as close
+    // to accurate as possible - half the CPU line, then the CRTC line
+    // then the back-half of the CPU line. This way we're no more than half
+    // a line "wrong" at any time which is good enough for 98% of CPC games.
+    // -----------------------------------------------------------------------
+    CPU.Target += 128;
+    ExecZ80(CPU.Target);
+    
+    processDirectAudio();   // And grab 2 more...
+
+    // Process 1 scanline for the mighty CRTC controller chip
+    u8 vsync = crtc_render_screen_line();
+
+    // CPC+: any raster interrupt the CRTC just raised goes to the Z80 now (optionally a little later
+    // in the line - see plus_irq_latency). The pixels are unaffected: only the interrupt timing moves.
+    if (amstrad_mode == MODE_CPR)
+    {
+        if (plus_irq_latency) ExecZ80(CPU.Target + plus_irq_latency);
+        amstrad_asic_deliver_irq();
+    }
+
+    // Finish the scanline plus any user-called for adjustment...
+    CPU.Target += 128;
+    ExecZ80(CPU.Target);
+    plus_dma_scanline();
+    if (amstrad_mode == MODE_CPR) amstrad_asic_deliver_irq();   // DMA 'INT' commands
+
+    if (vsync) // Will return non-zero if VSYNC started
+    {
+             if (displayed_lines < 192) max_offset_y = 0;
+        else if (displayed_lines > 256) max_offset_y = 64;
+        else max_offset_y = displayed_lines - 192;
+        
+        if (++refresh_tstates & 0x10) // Every 16 Frames, reset counters to prevent overflow
+        {
+            refresh_tstates = 0;
+            CPU.TStates = CPU.TStates - CPU.Target;
+            CPU.Target = 0;
+
+            // ---------------------------------------------------------------------------
+            // If we came up significantly short or long we make an attempt to adjust the
+            // VCC to put the CPU and CRTC back into alignment. Due to the line-based
+            // emulation, if things are not firing perfectly on games that have very tight
+            // timings, we can end up with a mess. This is a last ditch effort to get the
+            // system running by skewing the CRTC VCC counter and the CPU line-based
+            // emulation. Galactic Tomb 128K and Turrican 128K are both helped by this...
+            // ---------------------------------------------------------------------------
+            if (myConfig.crtcDriver == CRTC_DRV_FORGIVING)
+            {
+                if ((scanline_count < (250 * 16)) || (scanline_count >= (350 * 16)))
+                {
+                    VCC = 0;            // Shock the monkey!
+                    R52 = 0;            // Reset R52 timer
+                    VLC = 0;            // And start a new line count
+                    flip_pending = 0;   // For the Advanced Driver
+                    CPU.TStates = 0;    // And start CPU counting over
+                }
+            }
+            
+            scanline_count = 0; // Will be incremented to 1 directly below
+        }
+    }
+    scanline_count++;
+
+    return vsync; // Return '1' if end of frame.. '0' if not end of frame
+}
+
+// End of file
