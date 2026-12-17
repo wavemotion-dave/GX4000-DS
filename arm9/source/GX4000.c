@@ -40,7 +40,6 @@ u32 debug[0x10]={0};
 u32 DX = 0;
 u32 DY = 0;
 
-u8 pause_pressed = 0;
 
 u8 RAM_Memory[0x10000]      ALIGN(32) = {0};  // The Z80 Memory is 64K
 u8 ROM_Memory[MAX_ROM_SIZE] ALIGN(32) = {0};  // This is where we keep the raw untouched file as read from the SD card (.CPR raw)
@@ -49,8 +48,8 @@ u8 CartBuffer[512*1024]     ALIGN(32) = {0};  // And this is where we decode the
 s16 temp_offset   __attribute__((section(".dtcm"))) = 0;
 s16 perm_offset   __attribute__((section(".dtcm"))) = 0;
 u16 slide_dampen  __attribute__((section(".dtcm"))) = 0;
-u8 debugger_pause __attribute__((section(".dtcm"))) = 0;
 u8 offset_allowed __attribute__((section(".dtcm"))) = 1;
+u8 pause_pressed  __attribute__((section(".dtcm"))) = 0;
 
 // ----------------------------------------------------------------------------
 // We track the most recent directory and file loaded... both the initial one
@@ -65,15 +64,11 @@ char last_file[MAX_FILENAME_LEN]    = "";
 // --------------------------------------------------
 // A few housekeeping vars to help with emulation...
 // --------------------------------------------------
-u8 bFirstTime        = 1;
 u8 bottom_screen     = 0;
-u8 bStartIn          = 0;
-u8 keyboard_shown    = 0;
-u8 debug_area        = 0;
 
-int8 currentBrightness = 0;
-const int8 brightness[] = {0, -6, -12, -15};
-static uint16 dimDampen = 0;
+int8 currentBrightness   __attribute__((section(".dtcm"))) = 0;
+static int8 brightness[] __attribute__((section(".dtcm"))) = {0, -6, -12, -15};
+static uint16 dimDampen  __attribute__((section(".dtcm"))) = 0;
 
 
 // ---------------------------------------------------------------------------
@@ -90,12 +85,6 @@ u8 soundEmuPause    __attribute__((section(".dtcm"))) = 1;
 // -----------------------------------------------------------------------------------------------
 // This set of critical vars is what determines the machine type -
 // -----------------------------------------------------------------------------------------------
-u8 amstrad_mode      __attribute__((section(".dtcm"))) = 0;       // See defines for the various modes...
-u8 kbd_key           __attribute__((section(".dtcm"))) = 0;       // 0 if no key pressed, othewise the ASCII key (e.g. 'A', 'B', '3', etc)
-u16 nds_key          __attribute__((section(".dtcm"))) = 0;       // 0 if no key pressed, othewise the NDS keys from keysCurrent() or similar
-u8 last_mapped_key   __attribute__((section(".dtcm"))) = 0;       // The last mapped key which has been pressed - used for key click feedback
-u8 kbd_keys_pressed  __attribute__((section(".dtcm"))) = 0;       // Each frame we check for keys pressed - since we can map keyboard keys to the NDS, there may be several pressed at once
-u8 kbd_keys[12]      __attribute__((section(".dtcm"))) = {0};     // Up to 12 possible keys pressed at the same time (we have 12 NDS physical buttons though it's unlikely that more than 2 or maybe 3 would be pressed)
 u8 last_frame_crtc1  __attribute__((section(".dtcm"))) = 0;       // Tracking the number of characters written in the last non-mode2 draw
 u8 backgroundRender  __attribute__((section(".dtcm"))) = 0;       // Set to 1 to double-buffer the screen (DSi only)
 
@@ -107,8 +96,6 @@ int bg0, bg1, bg0b, bg1b;      // Some vars for NDS background screen handling
 u16 vusCptVBL = 0;             // We use this as a basic timer for the Mario sprite... could be removed if another timer can be utilized
 u8 touch_debounce = 0;         // A bit of touch-screen debounce
 u8 key_debounce = 0;           // A bit of key debounce to ensure the key is held pressed for a minimum amount of time
-
-u8 last_kbd_key = 0;
 
 // The DS/DSi has 10 keys that can be mapped
 u16 NDS_keyMap[10] __attribute__((section(".dtcm"))) = {KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_A, KEY_B, KEY_X, KEY_Y, KEY_START, KEY_SELECT};
@@ -316,10 +303,7 @@ void ResetAmstrad(void)
   timingFrames  = 0;
   emuFps=0;
 
-  bFirstTime = 1;
-  bStartIn = 0;
   bottom_screen = 0;
-  debugger_pause = 0;
   temp_offset = 0;
   perm_offset = 0;
   offset_allowed = 1;
@@ -373,21 +357,14 @@ void ShowDebugZ80(void)
 
         idx++;
 
-        if (debug_area == 1)
-        {
-            DSPrint(0,idx++,7, "                ");
-        }
-        else
-        {
-            sprintf(tmp, "AY %02X %02X %02X %02X", myAY.ayRegs[0], myAY.ayRegs[1], myAY.ayRegs[2], myAY.ayRegs[3]);
-            DSPrint(0,idx++,7, tmp);
-            sprintf(tmp, "AY %02X %02X %02X %02X", myAY.ayRegs[4], myAY.ayRegs[5], myAY.ayRegs[6], myAY.ayRegs[7]);
-            DSPrint(0,idx++,7, tmp);
-            sprintf(tmp, "AY %02X %02X %02X %02X", myAY.ayRegs[8], myAY.ayRegs[9], myAY.ayRegs[10], myAY.ayRegs[11]);
-            DSPrint(0,idx++,7, tmp);
-            sprintf(tmp, "AY %02X %02X %02X %02X", myAY.ayRegs[12], myAY.ayRegs[13], myAY.ayRegs[14], myAY.ayRegs[15]);
-            DSPrint(0,idx++,7, tmp);
-        }
+        sprintf(tmp, "AY %02X %02X %02X %02X", myAY.ayRegs[0], myAY.ayRegs[1], myAY.ayRegs[2], myAY.ayRegs[3]);
+        DSPrint(0,idx++,7, tmp);
+        sprintf(tmp, "AY %02X %02X %02X %02X", myAY.ayRegs[4], myAY.ayRegs[5], myAY.ayRegs[6], myAY.ayRegs[7]);
+        DSPrint(0,idx++,7, tmp);
+        sprintf(tmp, "AY %02X %02X %02X %02X", myAY.ayRegs[8], myAY.ayRegs[9], myAY.ayRegs[10], myAY.ayRegs[11]);
+        DSPrint(0,idx++,7, tmp);
+        sprintf(tmp, "AY %02X %02X %02X %02X", myAY.ayRegs[12], myAY.ayRegs[13], myAY.ayRegs[14], myAY.ayRegs[15]);
+        DSPrint(0,idx++,7, tmp);
 
         idx++;
 
@@ -473,7 +450,6 @@ void DS4000_main(void)
 {
   u16 iTx,  iTy;
   u32 ucDEUX;
-  static u8 dampenClick = 0;
   u8 meta_key = 0;
 
   // Setup the debug buffer for DSi use
@@ -500,8 +476,6 @@ void DS4000_main(void)
   // Force the sound engine to turn on when we start emulation
   bStartSoundEngine = 10;
 
-  bFirstTime = 1;
-
   // -----------------------------------------------------------------------
   // Stay in this loop running the Amstrad CPC game until the user exits...
   // -----------------------------------------------------------------------
@@ -510,14 +484,7 @@ void DS4000_main(void)
     u8 frame_complete = 0;
 
     // Take a tour of the Z80 and display the screen if necessary
-    if (debugger_pause == 1)
-    {
-        frame_complete = 1;
-    }
-    else
-    {
-        frame_complete = amstrad_run();
-    }
+    frame_complete = amstrad_run();
 
     // -----------------------------------------------------
     // If we have completed 1 frame (vertical sync seen)...
@@ -526,8 +493,6 @@ void DS4000_main(void)
     // -----------------------------------------------------
     if (frame_complete)
     {
-        if (debugger_pause == 2) debugger_pause = 1;
-
         // If we've been asked to start the sound engine, rock-and-roll!
         if (bStartSoundEngine)
         {
@@ -601,13 +566,6 @@ void DS4000_main(void)
             }
             DisplayStatusLine(false);
             emuActFrames = 0;
-
-            if (bFirstTime)
-            {
-                if (--bFirstTime == 0)
-                {
-                }
-            }
         }
         emuActFrames++;
 
@@ -653,14 +611,7 @@ void DS4000_main(void)
       if (key_debounce > 0) key_debounce--;
       else
       {
-          // -----------------------------------------------------------
-          // This is where we accumualte the keys pressed... up to 12!
-          // -----------------------------------------------------------
-          kbd_keys_pressed = 0;
-          memset(kbd_keys, 0x00, sizeof(kbd_keys));
-          kbd_key = 0;
-          
-          // ------------------------------------------
+         // ------------------------------------------
           // Handle any screen touch events
           // ------------------------------------------
           if  (keysCurrent() & KEY_TOUCH)
@@ -713,28 +664,11 @@ void DS4000_main(void)
                     BottomScreenKeyboard();
                     SoundUnPause();
                }
-
-                if (++dampenClick > 0)  // Make sure the key is pressed for an appreciable amount of time...
-                {
-                    if (kbd_key != 0)
-                    {
-                        kbd_keys[kbd_keys_pressed++] = kbd_key;
-                        key_debounce = 5;
-                        if (last_kbd_key == 0)
-                        {
-                             mmEffect(SFX_KEYCLICK);  // Play short key click for feedback...
-                        }
-                        last_kbd_key = kbd_key;
-                    }
-                }
               }
           } //  SCR_TOUCH
           else
           {
             touch_debounce = 0;
-            dampenClick = 0;
-            last_kbd_key = 0;
-            
             if (pause_pressed) pause_pressed--;
           }
       }
@@ -743,7 +677,7 @@ void DS4000_main(void)
       //  Test DS keypresses (ABXY, L/R) and map to corresponding CPC keys
       // -------------------------------------------------------------------
       ucDEUX  = 0;
-      nds_key  = keysCurrent();     // Get any current keys pressed on the NDS
+      u16 nds_key  = keysCurrent();     // Get any current keys pressed on the NDS
 
       // -----------------------------------------
       // Check various key combinations first...
@@ -882,11 +816,6 @@ void DS4000_main(void)
                            if (keyCoresp[myConfig.keymap[i]] == META_KBD_PAUSE)     {pause_pressed = 10;}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_PAN_UP)    {temp_offset = -myConfig.offsetY;slide_dampen = 15;}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_PAN_DN)    {temp_offset =  (max_offset_y-myConfig.offsetY);slide_dampen = 15;}
-
-                      if (kbd_key != 0)
-                      {
-                          kbd_keys[kbd_keys_pressed++] = kbd_key;
-                      }
                   }
               }
           }
@@ -898,16 +827,10 @@ void DS4000_main(void)
           if (slide_n_glide_key_down)  slide_n_glide_key_down--;
           if (slide_n_glide_key_left)  slide_n_glide_key_left--;
           if (slide_n_glide_key_right) slide_n_glide_key_right--;
-          last_mapped_key = 0;
           offset_allowed = 1;
       }
 
       if (dampen) dampen--;
-
-      // ------------------------------------------------------------------------------------------
-      // Finally, check if there are any buffered keys that need to go into the keyboard handling.
-      // ------------------------------------------------------------------------------------------
-      ProcessBufferedKeys();
 
       // ---------------------------------------------------------
       // Accumulate all bits above into the Joystick State var...

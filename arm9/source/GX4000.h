@@ -69,12 +69,6 @@ extern u8  max_offset_y;
 
 #define MAX_KEY_OPTIONS     9
 
-// What format is the input file?
-#define MODE_DSK            1
-#define MODE_CPR            2
-#define MODE_DAN            3
-#define MODE_SNA            4
-
 #define WAITVBL swiWaitForVBlank(); swiWaitForVBlank(); swiWaitForVBlank(); swiWaitForVBlank(); swiWaitForVBlank();
 
 extern u8 CRTC[];
@@ -86,13 +80,6 @@ extern u8 MMR;
 extern u8 RMR;
 extern u8 PENR;
 extern u8 UROM;
-
-extern u8  DAN_Zone0;
-extern u8  DAN_Zone1;
-extern u16 DAN_Config;
-extern u16 DAN_WaitCFG;
-extern u8  DAN_Follow;
-extern u8  DAN_WaitRET;
 
 extern u8 INK[17];
 extern u32 border_color;
@@ -125,18 +112,15 @@ extern u32 raster_counter;
 extern u8  vSyncSeen;
 extern u8  display_disable_in;
 
-
 extern char initial_file[];
 extern char initial_path[];
 
-extern u8 amstrad_mode;
 extern u8 kbd_keys_pressed;
 extern u8 kbd_keys[12];
 extern u16 emuFps;
 extern u16 emuActFrames;
 extern u16 timingFrames;
 extern u32 emuTotFrames;
-extern u16 nds_key;
 extern u8  kbd_key;
 extern u16 vusCptVBL;
 extern u16 keyCoresp[MAX_KEY_OPTIONS];

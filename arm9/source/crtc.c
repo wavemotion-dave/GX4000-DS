@@ -513,6 +513,8 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     // frame-latched as before.
     u8 plus_sscr_line = amstrad_asic_sscr();
     u8 plus_horizontal_scroll = plus_sscr_line & 0x0F;
+    
+    u8 display_frame = (isDSiMode() ? 1 : (emuTotFrames & 1));  // DSi shows all frames... DS-Lite every other...
 
     adjust_just_started = 0;
     raster_counter++;
@@ -670,203 +672,205 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     u8 *spriteLine = (u8 *)vidBufDS;
     if ((current_ds_line & 0xFFFFFF00) == 0)
     {
-        //TODO: DS-Lite... if (emuTotFrames & 1)
-        if (DISPEN)
+        if (display_frame)
         {
-            u8 *pixelPtr2K;
-            u32 offset;
+            if (DISPEN)
+            {
+                u8 *pixelPtr2K;
+                u32 offset;
 
-            if (local_uses_plus_addressing)
-            {
-                pixelPtr2K = cpc_ScreenPage + (((VLC + plus_vertical_scroll) & 7) * 2048);
-                offset = ma_row;
-                crtc_map_plus_video_address(&pixelPtr2K, &offset, ma_row);
-            }
-            else if (myConfig.crtcDriver == CRTC_DRV_NORMAL)
-            {
-                pixelPtr2K = (cpc_ScreenPage + ((VLC&7) * 2048));
-                offset = ma_row;                  // Already includes R12/R13
-            }
-            else // CRTC_DRV_FORGIVING...
-            {
-                pixelPtr2K = (cpc_ScreenPage + (((raster_counter) % (CRTC[9]+1)) * 2048));
-                offset = (((raster_counter)/(CRTC[9]+1)) * (CRTC[1]<<1));
-                offset += r12_screen_offset;      // As defined in R12/R13 - offset is in WORDs (2 bytes)
-            }
-
-            if (!local_uses_plus_addressing)
-            {
-                if (((offset & 0x0FFF) >= 0x0800) && b32K_Mode_local)
-                    offset += 0x4000;
-                offset &= 0x47FF;
-            }
-
-            u8 mode = RMR & 0x03;
-
-            if (mode == 0x00) // Mode 0 (160x256)
-            {
-                last_frame_crtc1 = CRTC[1];
                 if (local_uses_plus_addressing)
                 {
-                    int x = 0;
-                    if (plus_sscr_line & 0x80)
-                    {
-                        *vidBufDS++ = border_color_local;
-                        *vidBufDS++ = border_color_local;
-                        offset = (offset + 2) & 0x07FF;
-                        x = 1;
-                    }
+                    pixelPtr2K = cpc_ScreenPage + (((VLC + plus_vertical_scroll) & 7) * 2048);
+                    offset = ma_row;
+                    crtc_map_plus_video_address(&pixelPtr2K, &offset, ma_row);
+                }
+                else if (myConfig.crtcDriver == CRTC_DRV_NORMAL)
+                {
+                    pixelPtr2K = (cpc_ScreenPage + ((VLC&7) * 2048));
+                    offset = ma_row;                  // Already includes R12/R13
+                }
+                else // CRTC_DRV_FORGIVING...
+                {
+                    pixelPtr2K = (cpc_ScreenPage + (((raster_counter) % (CRTC[9]+1)) * 2048));
+                    offset = (((raster_counter)/(CRTC[9]+1)) * (CRTC[1]<<1));
+                    offset += r12_screen_offset;      // As defined in R12/R13 - offset is in WORDs (2 bytes)
+                }
 
-                    if (plus_horizontal_scroll)
+                if (!local_uses_plus_addressing)
+                {
+                    if (((offset & 0x0FFF) >= 0x0800) && b32K_Mode_local)
+                        offset += 0x4000;
+                    offset &= 0x47FF;
+                }
+
+                u8 mode = RMR & 0x03;
+
+                if (mode == 0x00) // Mode 0 (160x256)
+                {
+                    last_frame_crtc1 = CRTC[1];
+                    if (local_uses_plus_addressing)
                     {
-                        for (; x < CRTC[1]; x++)
+                        int x = 0;
+                        if (plus_sscr_line & 0x80)
                         {
-                            u8 b0, b1;
-                            crtc_plus_scroll_pair(pixelPtr2K, offset, 0, plus_horizontal_scroll, &b0, &b1);
-                            *vidBufDS++ = pre_inked_mode0[b0];
-                            *vidBufDS++ = pre_inked_mode0[b1];
+                            *vidBufDS++ = border_color_local;
+                            *vidBufDS++ = border_color_local;
                             offset = (offset + 2) & 0x07FF;
+                            x = 1;
+                        }
+
+                        if (plus_horizontal_scroll)
+                        {
+                            for (; x < CRTC[1]; x++)
+                            {
+                                u8 b0, b1;
+                                crtc_plus_scroll_pair(pixelPtr2K, offset, 0, plus_horizontal_scroll, &b0, &b1);
+                                *vidBufDS++ = pre_inked_mode0[b0];
+                                *vidBufDS++ = pre_inked_mode0[b1];
+                                offset = (offset + 2) & 0x07FF;
+                            }
+                        }
+                        else
+                        {
+                            for (; x < CRTC[1]; x++)
+                            {
+                                uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
+                                *vidBufDS++ = pre_inked_mode0[pixel16 & 0xFF];
+                                *vidBufDS++ = pre_inked_mode0[pixel16 >> 8];
+                                offset = (offset + 2) & 0x07FF;
+                            }
                         }
                     }
                     else
                     {
-                        for (; x < CRTC[1]; x++)
+                        for (int x=0; x<CRTC[1]; x++)
                         {
                             uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
                             *vidBufDS++ = pre_inked_mode0[pixel16 & 0xFF];
                             *vidBufDS++ = pre_inked_mode0[pixel16 >> 8];
-                            offset = (offset + 2) & 0x07FF;
+                            offset = (offset + 2) & 0x47FF;
+                            if (b32K_Mode_local && ((offset & 0x0FFF) == 0))
+                                offset ^= 0x4000;
                         }
                     }
-                }
-                else
-                {
-                    for (int x=0; x<CRTC[1]; x++)
-                    {
-                        uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
-                        *vidBufDS++ = pre_inked_mode0[pixel16 & 0xFF];
-                        *vidBufDS++ = pre_inked_mode0[pixel16 >> 8];
-                        offset = (offset + 2) & 0x47FF;
-                        if (b32K_Mode_local && ((offset & 0x0FFF) == 0))
-                            offset ^= 0x4000;
-                    }
-                }
 
-                for (u16 i=CRTC[1]; i<48;i++)
-                {
-                    *vidBufDS++ = border_color_local;
-                    *vidBufDS++ = border_color_local;
-                }
-            }
-            else if (mode == 0x01) // Mode 1 (320x256)
-            {
-                last_frame_mode1++;
-                last_frame_crtc1 = CRTC[1];
-                if (local_uses_plus_addressing)
-                {
-                    int x = 0;
-                    if (plus_sscr_line & 0x80)
+                    for (u16 i=CRTC[1]; i<48;i++)
                     {
                         *vidBufDS++ = border_color_local;
                         *vidBufDS++ = border_color_local;
-                        offset = (offset + 2) & 0x07FF;
-                        x = 1;
                     }
-
-                    if (plus_horizontal_scroll)
+                }
+                else if (mode == 0x01) // Mode 1 (320x256)
+                {
+                    last_frame_mode1++;
+                    last_frame_crtc1 = CRTC[1];
+                    if (local_uses_plus_addressing)
                     {
-                        for (; x < CRTC[1]; x++)
+                        int x = 0;
+                        if (plus_sscr_line & 0x80)
                         {
-                            u8 b0, b1;
-                            crtc_plus_scroll_pair(pixelPtr2K, offset, 1, plus_horizontal_scroll, &b0, &b1);
-                            *vidBufDS++ = pre_inked_mode1[b0];
-                            *vidBufDS++ = pre_inked_mode1[b1];
+                            *vidBufDS++ = border_color_local;
+                            *vidBufDS++ = border_color_local;
+                            offset = (offset + 2) & 0x07FF;
+                            x = 1;
+                        }
+
+                        if (plus_horizontal_scroll)
+                        {
+                            for (; x < CRTC[1]; x++)
+                            {
+                                u8 b0, b1;
+                                crtc_plus_scroll_pair(pixelPtr2K, offset, 1, plus_horizontal_scroll, &b0, &b1);
+                                *vidBufDS++ = pre_inked_mode1[b0];
+                                *vidBufDS++ = pre_inked_mode1[b1];
+                                offset = (offset + 2) & 0x07FF;
+                            }
+                        }
+                        else
+                        {
+                            for (; x < CRTC[1]; x++)
+                            {
+                                uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
+                                *vidBufDS++ = pre_inked_mode1[pixel16 & 0xFF];
+                                *vidBufDS++ = pre_inked_mode1[pixel16 >> 8];
+                                offset = (offset + 2) & 0x07FF;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        for (int x=0; x<(CRTC[1]); x++)
+                        {
+                            uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
+                            *vidBufDS++ = pre_inked_mode1[pixel16 & 0xFF];
+                            *vidBufDS++ = pre_inked_mode1[pixel16 >> 8];
+                            offset = (offset + 2) & 0x47FF;
+                            if (b32K_Mode_local && ((offset & 0x0FFF) == 0))
+                                offset ^= 0x4000;
+                        }
+                    }
+
+                    for (u16 i=CRTC[1]; i<48;i++)
+                    {
+                        *vidBufDS++ = border_color_local;
+                        *vidBufDS++ = border_color_local;
+                    }
+                }
+                else if (mode == 0x02) // Mode 2 (640x256)
+                {
+                    last_frame_mode2++;
+                    u8 limit = (CRTC[1] <= 48) ? CRTC[1] : 48;
+                    if (local_uses_plus_addressing)
+                    {
+                        int x = 0;
+                        if (plus_sscr_line & 0x80)
+                        {
+                            *vidBufDS++ = border_color_local;
+                            *vidBufDS++ = border_color_local;
+                            offset = (offset + 2) & 0x07FF;
+                            x = 1;
+                        }
+
+                        for (; x < limit; x++)
+                        {
+                            uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
+                            *vidBufDS++ = pre_inked_mode2c[pixel16 & 0xFF];
+                            *vidBufDS++ = pre_inked_mode2c[pixel16 >> 8];
                             offset = (offset + 2) & 0x07FF;
                         }
                     }
                     else
                     {
-                        for (; x < CRTC[1]; x++)
+                        for (int x=0; x<limit; x++)
                         {
                             uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
-                            *vidBufDS++ = pre_inked_mode1[pixel16 & 0xFF];
-                            *vidBufDS++ = pre_inked_mode1[pixel16 >> 8];
-                            offset = (offset + 2) & 0x07FF;
+                            *vidBufDS++ = pre_inked_mode2c[pixel16 & 0xFF];
+                            *vidBufDS++ = pre_inked_mode2c[pixel16 >> 8];
+                            offset = (offset + 2) & 0x47FF;
+                            if (b32K_Mode_local && ((offset & 0x0FFF) == 0))
+                                offset ^= 0x4000;
                         }
                     }
-                }
-                else
-                {
-                    for (int x=0; x<(CRTC[1]); x++)
-                    {
-                        uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
-                        *vidBufDS++ = pre_inked_mode1[pixel16 & 0xFF];
-                        *vidBufDS++ = pre_inked_mode1[pixel16 >> 8];
-                        offset = (offset + 2) & 0x47FF;
-                        if (b32K_Mode_local && ((offset & 0x0FFF) == 0))
-                            offset ^= 0x4000;
-                    }
-                }
 
-                for (u16 i=CRTC[1]; i<48;i++)
-                {
-                    *vidBufDS++ = border_color_local;
-                    *vidBufDS++ = border_color_local;
-                }
-            }
-            else if (mode == 0x02) // Mode 2 (640x256)
-            {
-                last_frame_mode2++;
-                u8 limit = (CRTC[1] <= 48) ? CRTC[1] : 48;
-                if (local_uses_plus_addressing)
-                {
-                    int x = 0;
-                    if (plus_sscr_line & 0x80)
+                    for (int x=limit; x<48; x++)
                     {
                         *vidBufDS++ = border_color_local;
                         *vidBufDS++ = border_color_local;
-                        offset = (offset + 2) & 0x07FF;
-                        x = 1;
-                    }
-
-                    for (; x < limit; x++)
-                    {
-                        uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
-                        *vidBufDS++ = pre_inked_mode2c[pixel16 & 0xFF];
-                        *vidBufDS++ = pre_inked_mode2c[pixel16 >> 8];
-                        offset = (offset + 2) & 0x07FF;
                     }
                 }
                 else
                 {
-                    for (int x=0; x<limit; x++)
-                    {
-                        uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
-                        *vidBufDS++ = pre_inked_mode2c[pixel16 & 0xFF];
-                        *vidBufDS++ = pre_inked_mode2c[pixel16 >> 8];
-                        offset = (offset + 2) & 0x47FF;
-                        if (b32K_Mode_local && ((offset & 0x0FFF) == 0))
-                            offset ^= 0x4000;
-                    }
+                    DY++;
                 }
-
-                for (int x=limit; x<48; x++)
+            }
+            else // Display not enabled - render border
+            {
+                for (int x=0; x<(isDSiMode() ? 64:50); x++)
                 {
                     *vidBufDS++ = border_color_local;
                     *vidBufDS++ = border_color_local;
                 }
-            }
-            else
-            {
-                DY++;
-            }
-        }
-        else // Display not enabled - render border
-        {
-            for (int x=0; x<(isDSiMode() ? 64:50); x++)
-            {
-                *vidBufDS++ = border_color_local;
-                *vidBufDS++ = border_color_local;
             }
         }
     }
@@ -881,8 +885,10 @@ ITCM_CODE u8 crtc_render_screen_line(void)
 
     if (local_uses_plus_addressing && current_ds_line >= 0 && current_ds_line < 256)
     {
-        //TODO: DS-Lite... if (emuTotFrames & 1)
+        if (display_frame)
+        {
             amstrad_render_sprites(spriteLine, current_ds_line);
+        }
     }
 
     if (local_uses_plus_addressing)

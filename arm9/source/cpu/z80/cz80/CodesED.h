@@ -122,7 +122,7 @@ case RETN:     if(CPU.IFF&IFF_2) CPU.IFF|=IFF_1; else CPU.IFF&=~IFF_1;
                M_RET;
                // RETI/RETN can re-enable interrupts: a still-asserted INT line (CPC+ ASIC) is taken right away.
                // (Not when we are inside EI's one-instruction delay - EI_Enable() takes it after that.)
-               if ((CPU.IFF&IFF_1) && !(CPU.IFF&IFF_EI) && (CPU.IRequest != INT_NONE) && (amstrad_mode == MODE_CPR)) IntZ80(&CPU, CPU.IRequest);
+               if ((CPU.IFF&IFF_1) && !(CPU.IFF&IFF_EI) && (CPU.IRequest != INT_NONE)) IntZ80(&CPU, CPU.IRequest);
                break;
 
 case NEG:      I=CPU.AF.B.h;CPU.AF.B.h=0;M_SUB(I);break;

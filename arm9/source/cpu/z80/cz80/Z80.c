@@ -55,15 +55,24 @@ extern void cpu_writeport_ams(register unsigned short Port,register unsigned cha
 
 ITCM_CODE __attribute__((noinline)) byte RdZ80_slow(word A)
 {
-    byte value;
-    if (amstrad_asic_read(A, &value)) return value;
+    if (plus_asic_unlocked && plus_register_page)
+    {
+        return amstrad_asic_read(A);
+    }
+    
     return MemoryMapR[(A)>>14][A];
 }
 
 ITCM_CODE __attribute__((noinline)) void WrZ80_slow(word A, byte value)
 {
-    if (amstrad_asic_write(A, value)) return;
-    MemoryMapW[(A)>>14][A] = value;
+    if (plus_asic_unlocked && plus_register_page)
+    {
+        amstrad_asic_write(A, value);
+    }
+    else
+    {
+        MemoryMapW[(A)>>14][A] = value;
+    }
 }
 
 // ------------------------------------------------------------------------------
@@ -399,21 +408,14 @@ void ResetZ80(Z80 *R)
 /** IntZ80() *************************************************/
 /** This function will generate interrupt of given vector.  **/
 /*************************************************************/
-void IntZ80(Z80 *R,word Vector)
+ITCM_CODE void IntZ80(Z80 *R,word Vector)
 {
     /* If HALTed, take CPU off HALT instruction */
     if(CPU.IFF&IFF_HALT) { CPU.PC.W++;CPU.IFF&=~IFF_HALT; }
 
     if((CPU.IFF&IFF_1)||(Vector==INT_NMI))
     {
-      if (hack_interrupt_short_timing)
-      {
-          CPU.TStates += 4;
-      }
-      else
-      {
-          CPU.TStates += (CPU.IFF&IFF_IM2 ? 24:16); // Time to acknowledge interrupt (IM2=6 NOP equivalent, IM1=4 NOP equivalent)
-      }
+      CPU.TStates += (CPU.IFF&IFF_IM2 ? 24:16); // Time to acknowledge interrupt (IM2=6 NOP equivalent, IM1=4 NOP equivalent)
       
       /* Save PC on stack */
       M_PUSH(PC);
@@ -434,7 +436,7 @@ void IntZ80(Z80 *R,word Vector)
       }
 
       /* CPC+: the ASIC builds the vector now from whatever is pending (and may keep the INT line asserted) */
-      if (amstrad_mode == MODE_CPR) Vector = amstrad_asic_acknowledge(Vector);
+      Vector = amstrad_asic_acknowledge(Vector);
 
       /* Further interrupts off */
       CPU.IFF&=~(IFF_1|IFF_2|IFF_EI);

@@ -38,7 +38,6 @@ char        szFile[256];
 u32         file_size = 0;
 char        strBuf[40];
 u8          bShowInstructions = 0;
-u8          hack_interrupt_short_timing = 0;
 
 struct Config_t         AllConfigs[MAX_CONFIGS];
 struct Config_t         myConfig __attribute((aligned(4))) __attribute__((section(".dtcm")));
@@ -798,18 +797,6 @@ void ApplyGameTweaks(char *filename)
     strcpy(szName, filename);
     for (int j=0; j<strlen(szName); j++) szName[j] = toupper(szName[j]);
 
-    if (strstr(szName, "MEGABLAST")     != 0)   myConfig.offsetX    = 4;   // Hide Some graphical issues on the left side...
-
-    hack_interrupt_short_timing = 0;
-    if (strstr(szName, "OF DOH")        != 0)   {myConfig.crtcDriver  = CRTC_DRV_FORGIVING; hack_interrupt_short_timing  = 1;}  // Arkanoid II - Revenge of Doh hack
-    if (strstr(szName, "OFDOH")         != 0)   {myConfig.crtcDriver  = CRTC_DRV_FORGIVING; hack_interrupt_short_timing  = 1;}  // Arkanoid II - Revenge of Doh hack
-    if (strstr(szName, "OF_DOH")        != 0)   {myConfig.crtcDriver  = CRTC_DRV_FORGIVING; hack_interrupt_short_timing  = 1;}  // Arkanoid II - Revenge of Doh hack
-    if (strstr(szName, "OF-DOH")        != 0)   {myConfig.crtcDriver  = CRTC_DRV_FORGIVING; hack_interrupt_short_timing  = 1;}  // Arkanoid II - Revenge of Doh hack
-    if (strstr(szName, "NOID II")       != 0)   {myConfig.crtcDriver  = CRTC_DRV_FORGIVING; hack_interrupt_short_timing  = 1;}  // Arkanoid II - Revenge of Doh hack
-
-    if (strstr(szName, "BATMAN FOR")    != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;    // Batman Forever Demo doesn't handle the normal CRTC driver well
-    if (strstr(szName, "BATMANFOR")     != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;    // Batman Forever Demo doesn't handle the normal CRTC driver well
-
     if (strstr(szName, "HYPER DRIVE")   != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;    // Hyper Drive doesn't handle the normal CRTC driver well
     if (strstr(szName, "HYPERDRIVE")    != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;    // Hyper Drive doesn't handle the normal CRTC driver well
     
@@ -1003,42 +990,12 @@ void DS4000GameOptions(bool bIsGlobal)
     return;
 }
 
-//*****************************************************************************
-// Change Keymap Options for the current game
-//*****************************************************************************
-char szCha[34];
-void DisplayKeymapName(u32 uY)
-{
-}
-
-u8 keyMapType = 0;
-void SwapKeymap(void)
-{
-    MapPlayer1();
-}
-
-
-// ------------------------------------------------------------------------------
-// Allow the user to change the key map for the current game and give them
-// the option of writing that keymap out to a configuration file for the game.
-// ------------------------------------------------------------------------------
-void DS4000ChangeKeymap(void)
-{
-}
-
-
 void ReadFileCRCAndConfig(void)
 {
-    // Reset the mode related vars...
-    keyMapType = 0;
-
     // ----------------------------------------------------------------------------------
     // Clear the entire ROM buffer[] - fill with 0xFF to emulate non-responsive memory
     // ----------------------------------------------------------------------------------
     memset(ROM_Memory, 0xFF, MAX_ROM_SIZE);
-
-    if (strstr(gpFic[ucGameChoice].szName, ".cpr") != 0) amstrad_mode = MODE_CPR;
-    if (strstr(gpFic[ucGameChoice].szName, ".CPR") != 0) amstrad_mode = MODE_CPR;
 
     // Grab the all-important file CRC - this also loads the file into ROM_Memory[]
     getfile_crc(gpFic[ucGameChoice].szName);
@@ -1100,7 +1057,7 @@ u32 ReadFileCarefully(char *filename, u8 *buf, u32 buf_size, u32 buf_offset)
 //*****************************************************************************
 // Displays a message on the screen
 //*****************************************************************************
-void DSPrint(int iX,int iY,int iScr,char *szMessage)
+ITCM_CODE void DSPrint(int iX,int iY,int iScr,char *szMessage)
 {
   u16 *pusScreen,*pusMap;
   u16 usCharac;
@@ -1152,39 +1109,6 @@ void FadeToColor(unsigned char ucSens, unsigned short ucBG, unsigned char ucScr,
       }
     }
   }
-}
-
-
-/*********************************************************************************
- * Keyboard Key Buffering Engine...
- ********************************************************************************/
-u8 BufferedKeys[32];
-u8 BufferedKeysWriteIdx=0;
-u8 BufferedKeysReadIdx=0;
-void BufferKey(u8 key)
-{
-    BufferedKeys[BufferedKeysWriteIdx] = key;
-    BufferedKeysWriteIdx = (BufferedKeysWriteIdx+1) % 32;
-}
-
-// Buffer a whole string worth of characters...
-void BufferKeys(char *str)
-{
-    for (int i=0; i<strlen(str); i++)
-    {
-        if (str[i] >= 32)
-        {
-            BufferKey((u8)str[i]);
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------
-// Called every frame... so 1/50th or 1/60th of a second. We will virtually 'press' and
-// hold the key for roughly a tenth of a second and be smart about shift keys...
-// ---------------------------------------------------------------------------------------
-void ProcessBufferedKeys(void)
-{
 }
 
 /*********************************************************************************

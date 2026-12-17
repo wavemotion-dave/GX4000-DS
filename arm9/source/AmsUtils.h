@@ -42,8 +42,8 @@ extern char last_file[MAX_FILENAME_LEN];
 extern u32 pre_inked_mode0[256];
 extern u32 pre_inked_mode1[256];
 extern u32 pre_inked_mode2c[256];
-extern u8 amstrad_asic_read(u16 address, u8 *value);
-extern u8 amstrad_asic_write(u16 address, u8 value);
+extern u8 amstrad_asic_read(u16 address);
+extern void amstrad_asic_write(u16 address, u8 value);
 extern u8 amstrad_asic_raster_irq_active(void);
 extern void amstrad_asic_interrupt(u8 cause);
 extern void amstrad_asic_reset_raster(void);
@@ -109,23 +109,12 @@ struct __attribute__((__packed__)) Config_t
 extern struct Config_t       myConfig;
 extern struct GlobalConfig_t myGlobalConfig;
 
-extern u8 last_special_key;
-extern u8 last_special_key_dampen;
-extern u8 hack_interrupt_short_timing;
-
-extern u16 JoyState;                    // Joystick management
-
+extern u16 JoyState;
 extern u32 file_crc;
-extern u8 bFirstTime;
-
-extern u8 BufferedKeys[32];
-extern u8 BufferedKeysWriteIdx;
-extern u8 BufferedKeysReadIdx;
-
 extern u8 portA, portB, portC, portDIR;
 
 extern u8 ROM_Memory[MAX_ROM_SIZE];
-extern u8 RAM_Memory[0x10000]; // 64K for the GX4000
+extern u8 RAM_Memory[0x10000];
 extern u8 CartBuffer[512*1024];
 
 extern u8 *MemoryMapR[4];
@@ -136,6 +125,9 @@ extern FIAmstrad gpFic[MAX_FILES];
 extern int uNbRoms;
 extern int ucGameAct;
 extern int ucGameChoice;
+
+extern u8 plus_asic_unlocked;
+extern u8 plus_register_page;
 
 extern void LoadConfig(void);
 extern void LoadFavorites(void);

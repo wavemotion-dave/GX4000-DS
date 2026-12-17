@@ -64,28 +64,36 @@ u8 CRTC_MASKS[0x20] __attribute__((section(".dtcm"))) = {0xFF, 0xFF, 0xFF, 0xFF,
 
 s16 CPU_ADJUST[] __attribute__((section(".dtcm"))) = {0, 1, 2, 0, -2, -1, 0}; // Extra 0 here for old configs...
 
-static u8 plus_asic_unlocked = 0;
-static u8 plus_register_page = 0;
-static u8 plus_unlock_pos = 0;
-static u8 plus_cart_bank = 0;
-static u8 plus_lower_rom_segment = 0;
+// Extra T-states (past the mid-scanline point where the CRTC is stepped) that a raised
+// interrupt is held before the Z80 sees it. 0 = hand it over immediately (the original
+// timing). The ASIC acts on the leading edge of HSYNC which is roughly 56 T-states later
+// at the usual R2=46, so a value up to ~56 is the 'hardware-like' direction. Range 0-127.
+u8 plus_irq_latency                 __attribute__((section(".dtcm"))) = 0;
+static u8 plus_irq_pending          __attribute__((section(".dtcm"))) = 0;      // Bitmask of ASIC_SRC_xxx waiting for the Z80
+
 static u8 plus_asic_ram[0x4000];
-static s16 plus_sprite_x[16];
-static s16 plus_sprite_y[16];
-static u8 plus_sprite_mag_x[16];
-static u8 plus_sprite_mag_y[16];
-static u16 plus_sprite_active = 0;
-static u8 plus_palette_index[32];
-static u8 plus_raster_line = 0;
-static u16 plus_raster_vpos = 0;
-static u8 plus_split_line = 0;
-static u16 plus_split_address = 0;
-static u8 plus_sscr = 0;
-static u16 plus_dma_address[3];
-static u16 plus_dma_repeat[3];
-static u16 plus_dma_loop_count[3];
-static u16 plus_dma_pause[3];
-static u8 plus_dma_prescaler[3];
+
+u8 plus_asic_unlocked               __attribute__((section(".dtcm"))) = 0;
+u8 plus_register_page               __attribute__((section(".dtcm"))) = 0;
+static u8 plus_unlock_pos           __attribute__((section(".dtcm"))) = 0;
+static u8 plus_cart_bank            __attribute__((section(".dtcm"))) = 0;
+static u8 plus_lower_rom_segment    __attribute__((section(".dtcm"))) = 0;
+static s16 plus_sprite_x[16]        __attribute__((section(".dtcm")));
+static s16 plus_sprite_y[16]        __attribute__((section(".dtcm")));
+static u8 plus_sprite_mag_x[16]     __attribute__((section(".dtcm")));
+static u8 plus_sprite_mag_y[16]     __attribute__((section(".dtcm")));
+static u16 plus_sprite_active       __attribute__((section(".dtcm"))) = 0;
+static u8 plus_palette_index[32]    __attribute__((section(".dtcm")));
+static u8 plus_raster_line          __attribute__((section(".dtcm"))) = 0;
+static u16 plus_raster_vpos         __attribute__((section(".dtcm"))) = 0;
+static u8 plus_split_line           __attribute__((section(".dtcm"))) = 0;
+static u16 plus_split_address       __attribute__((section(".dtcm"))) = 0;
+static u8 plus_sscr                 __attribute__((section(".dtcm"))) = 0;
+static u16 plus_dma_address[3]      __attribute__((section(".dtcm")));
+static u16 plus_dma_repeat[3]       __attribute__((section(".dtcm")));
+static u16 plus_dma_loop_count[3]   __attribute__((section(".dtcm")));
+static u16 plus_dma_pause[3]        __attribute__((section(".dtcm")));
+static u8 plus_dma_prescaler[3]     __attribute__((section(".dtcm")));
 
 static const u8 plus_unlock_sequence[14] =
     {0xFF, 0x77, 0xB3, 0x51, 0xA8, 0xD4, 0x62, 0x39, 0x9C, 0x46, 0x2B, 0x15, 0x8A, 0xCD};
@@ -98,7 +106,6 @@ static u8 plus_color_index(u8 color)
     u8 blue = ((palette[0] & 0x0F) * 3 + 7) / 15;
     return (red << 5) | (green << 2) | blue;
 }
-
 
 extern u8 CPC_palette[32 * 3];
 
@@ -210,42 +217,33 @@ static void plus_asic_lock_write(u8 value)
     plus_unlock_pos = 0;
 }
 
-u8 amstrad_asic_read(u16 address, u8 *value)
+ITCM_CODE u8 amstrad_asic_read(u16 address)
 {
-    if (amstrad_mode != MODE_CPR || !plus_asic_unlocked || !plus_register_page ||
-        address < 0x4000 || address >= 0x8000)
-    {
-        return 0;
-    }
-
+    
     u16 offset = address - 0x4000;
-    *value = plus_asic_ram[offset];
+    u8 value = plus_asic_ram[offset];
     if (address < 0x5000)
     {
-        *value &= 0x0F;
+        value &= 0x0F;
     }
     else if (address >= 0x6000 && address <= 0x607F)
     {
         switch (address & 3)
         {
-            case 1: *value &= 0x03; break;
-            case 3: *value &= 0x01; break;
+            case 1: value &= 0x03; break;
+            case 3: value &= 0x01; break;
         }
     }
     else if (address >= 0x6400 && address <= 0x643F && (address & 1))
     {
-        *value &= 0x0F;
+        value &= 0x0F;
     }
-    return 1;
+    
+    return value;
 }
 
-u8 amstrad_asic_write(u16 address, u8 value)
+ITCM_CODE void amstrad_asic_write(u16 address, u8 value)
 {
-    if (!plus_asic_unlocked || !plus_register_page || address < 0x4000 || address >= 0x8000)
-    {
-        return 0;
-    }
-
     u16 offset = address - 0x4000;
     u8 old_dma_status = plus_asic_ram[0x2C0F];
     plus_asic_ram[offset] = value;
@@ -341,7 +339,7 @@ u8 amstrad_asic_write(u16 address, u8 value)
             }
         }
     }
-    return 1;
+    return;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -364,14 +362,6 @@ u8 amstrad_asic_write(u16 address, u8 value)
 #define ASIC_SRC_DMA1     0x04
 #define ASIC_SRC_DMA2     0x08
 
-// Extra T-states (past the mid-scanline point where the CRTC is stepped) that a raised
-// interrupt is held before the Z80 sees it. 0 = hand it over immediately (the original
-// timing). The ASIC acts on the leading edge of HSYNC which is roughly 56 T-states later
-// at the usual R2=46, so a value up to ~56 is the 'hardware-like' direction. Range 0-127.
-u8 plus_irq_latency = 0;
-
-static u8 plus_irq_pending = 0;      // Bitmask of ASIC_SRC_xxx waiting for the Z80
-
 static void plus_irq_raise(u8 source)
 {
     plus_irq_pending |= source;
@@ -381,7 +371,7 @@ static void plus_irq_raise(u8 source)
 // Called from IntZ80() when the Z80 accepts a maskable interrupt. Returns the vector.
 u16 amstrad_asic_acknowledge(u16 vector)
 {
-    if (amstrad_mode != MODE_CPR || !plus_asic_unlocked || !plus_irq_pending) return vector;
+    if (!plus_asic_unlocked || !plus_irq_pending) return vector;
 
     u8 cause;
     if      (plus_irq_pending & ASIC_SRC_RASTER) {cause = 6; plus_irq_pending &= ~ASIC_SRC_RASTER;}
@@ -422,7 +412,7 @@ static void plus_asic_interrupt(u8 cause)
 
 void amstrad_asic_interrupt(u8 cause)
 {
-    if (amstrad_mode == MODE_CPR && plus_asic_unlocked)
+    if (plus_asic_unlocked)
     {
         plus_asic_interrupt(cause);
     }
@@ -488,7 +478,7 @@ static void plus_dma_step(u8 channel)
 
 static void plus_dma_scanline(void)
 {
-    if (amstrad_mode != MODE_CPR || !plus_asic_unlocked) return;
+    if (!plus_asic_unlocked) return;
     plus_dma_step(0);
     plus_dma_step(1);
     plus_dma_step(2);
@@ -496,7 +486,7 @@ static void plus_dma_scanline(void)
 
 u8 amstrad_asic_raster_irq_active(void)
 {
-    return amstrad_mode == MODE_CPR && plus_asic_unlocked && plus_raster_line != 0;
+    return plus_asic_unlocked && plus_raster_line != 0;
 }
 
 void amstrad_asic_reset_raster(void)
@@ -506,7 +496,7 @@ void amstrad_asic_reset_raster(void)
 
 void amstrad_asic_check_raster(void)
 {
-    if (amstrad_mode != MODE_CPR || !plus_asic_unlocked) return;
+    if (!plus_asic_unlocked) return;
 
     if (plus_raster_line != 0 && plus_raster_vpos == plus_raster_line)
     {
@@ -517,7 +507,7 @@ void amstrad_asic_check_raster(void)
 
 u8 amstrad_asic_split_address(u32 line, u32 raster, u16 *address)
 {
-    if (amstrad_mode == MODE_CPR && plus_asic_unlocked && plus_split_line != 0 &&
+    if (plus_asic_unlocked && plus_split_line != 0 &&
         ((((line & 31) << 3) | (raster & 7)) == plus_split_line))
     {
         *address = plus_split_address;
@@ -528,12 +518,12 @@ u8 amstrad_asic_split_address(u32 line, u32 raster, u16 *address)
 
 u8 amstrad_asic_vscroll(void)
 {
-    return (amstrad_mode == MODE_CPR && plus_asic_unlocked) ? ((plus_sscr >> 4) & 7) : 0;
+    return (plus_asic_unlocked) ? ((plus_sscr >> 4) & 7) : 0;
 }
 
 u8 amstrad_asic_sscr(void)
 {
-    return (amstrad_mode == MODE_CPR && plus_asic_unlocked) ? plus_sscr : 0;
+    return (plus_asic_unlocked) ? plus_sscr : 0;
 }
 
 ITCM_CODE void amstrad_render_sprites(u8 *line, int y)
@@ -770,7 +760,7 @@ ITCM_CODE void ConfigureMemory(void)
 
     // Lower cartridge ROM.
     // The ASIC register page is independently decoded at 4000-7FFF.
-    if ((amstrad_mode == MODE_CPR) && !(RMR & 0x04))
+    if (!(RMR & 0x04))
     {
         MemoryMapR[plus_lower_rom_segment & 3] = LROM_Ptr - (0x4000 * (plus_lower_rom_segment & 3));
     }
@@ -868,7 +858,7 @@ ITCM_CODE unsigned char cpu_readport_ams(register unsigned short Port)
         }
     }
 
-    return (amstrad_mode == MODE_CPR) ? 0x79 : 0xFF;  // Plus systems return 0x79 on unused reads
+    return 0x79;  // Plus systems return 0x79 on unused reads
 }
 
 // -----------------------------------------------------------------------------
@@ -877,7 +867,6 @@ ITCM_CODE unsigned char cpu_readport_ams(register unsigned short Port)
 // #BEXX    %x0xxxx10 xxxxxxxx  6845 CRTC Status (as far as supported) - Read
 // #BFXX    %x0xxxx11 xxxxxxxx  6845 CRTC Data In (as far as supported) - Read
 // -----------------------------------------------------------------------------
-
 ITCM_CODE void cpu_writeport_ams(register unsigned short Port,register unsigned char Value)
 {
     if (!(Port & 0x0800)) // PPI / PSG
@@ -944,7 +933,7 @@ ITCM_CODE void cpu_writeport_ams(register unsigned short Port,register unsigned 
         switch ((Port >> 8) & 0x03)
         {
             case 0x00:
-                if (amstrad_mode == MODE_CPR) plus_asic_lock_write(Value);
+                plus_asic_lock_write(Value);
                 CRT_Idx = Value & 0x1F;
                 break;
 
@@ -968,7 +957,7 @@ ITCM_CODE void cpu_writeport_ams(register unsigned short Port,register unsigned 
                 u8 pen = (PENR & 0x10) ? 16 : (PENR & 0x0F);
                 u8 color = ink_map[Value & 0x1F];
 
-                if ((amstrad_mode == MODE_CPR) && plus_asic_unlocked)
+                if (plus_asic_unlocked)
                 {
                     plus_update_legacy_palette(pen, color);
                 }
@@ -990,7 +979,7 @@ ITCM_CODE void cpu_writeport_ams(register unsigned short Port,register unsigned 
 
 
             case 0x02:  // RMR - ROM Map and Graphics Mode
-                if ((amstrad_mode == MODE_CPR) && plus_asic_unlocked && (Value & 0x20))
+                if (plus_asic_unlocked && (Value & 0x20))
                 {
                     u8 bank = (Value >> 3) & 3;
                     plus_register_page = (bank == 3);
@@ -1183,17 +1172,14 @@ ITCM_CODE u32 amstrad_run(void)
 
     // CPC+: any raster interrupt the CRTC just raised goes to the Z80 now (optionally a little later
     // in the line - see plus_irq_latency). The pixels are unaffected: only the interrupt timing moves.
-    if (amstrad_mode == MODE_CPR)
-    {
-        if (plus_irq_latency) ExecZ80(CPU.Target + plus_irq_latency);
-        amstrad_asic_deliver_irq();
-    }
+    if (plus_irq_latency) ExecZ80(CPU.Target + plus_irq_latency);
+    amstrad_asic_deliver_irq();
 
     // Finish the scanline plus any user-called for adjustment...
     CPU.Target += 128;
     ExecZ80(CPU.Target);
     plus_dma_scanline();
-    if (amstrad_mode == MODE_CPR) amstrad_asic_deliver_irq();   // DMA 'INT' commands
+    amstrad_asic_deliver_irq();   // DMA 'INT' commands
 
     if (vsync) // Will return non-zero if VSYNC started
     {
