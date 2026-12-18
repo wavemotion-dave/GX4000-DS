@@ -517,10 +517,18 @@ static inline void crtc_plus_scroll_pair1(const u8 *line, u32 offset, u8 sscr, u
     *out1 = crtc_plus_encode1[((d1 << inv_shift) | (d2 >> shift)) & 0xFFu];
 }
 
-#define PLUS_NEXT_WORD()                                                  \
-    do {                                                                  \
-        offset = (offset + 2) & (b32K_Mode_local ? 0x47FF : 0x07FF);      \
-        if (b32K_Mode_local && !(offset & 0x0FFF)) offset ^= 0x4000;      \
+// file scope, NOT ITCM_CODE (rare path)
+static __attribute__((noinline)) u8 *plus_next_page(u32 ma_x, u32 raster_base)
+{
+    return RAM_Memory + ((((ma_x & 0x6000) << 1) | raster_base) & 0xF800);
+}
+
+#define PLUS_NEXT_WORD()                                              \
+    do {                                                              \
+        ma_x = (ma_x + 2) & 0x7FFF;                                   \
+        offset = ma_x & 0x07FF;                                       \
+        if (!offset && !(ma_x & 0x1FFF))                              \
+            pixelPtr2K = plus_next_page(ma_x, plus_raster_base);      \
     } while (0)
 
 ITCM_CODE u8 crtc_render_screen_line(void)
@@ -695,10 +703,13 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     }
 
     u8 *spriteLine = (u8 *)vidBufDS;
+    
     if ((current_ds_line & 0xFFFFFF00) == 0)
     {
         if (display_frame)
         {
+            u32 ma_x = ma_row & 0x7FFF;
+            u32 plus_raster_base = ((VLC + plus_vertical_scroll) & 7) << 11;
             if (DISPEN)
             {
                 u8 *pixelPtr2K;
@@ -708,15 +719,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                 {
                     pixelPtr2K = cpc_ScreenPage + (((VLC + plus_vertical_scroll) & 7) * 2048);
                     offset = ma_row;
-                    if (b32K_Mode_local)
-                    {
-                        if ((offset & 0x0FFF) >= 0x0800) offset += 0x4000;
-                        offset &= 0x47FF;
-                    }
-                    else
-                    {
-                        crtc_map_plus_video_address(&pixelPtr2K, &offset, ma_row);
-                    }
+                    crtc_map_plus_video_address(&pixelPtr2K, &offset, ma_row);
                 }
                 else if (myConfig.crtcDriver == CRTC_DRV_NORMAL)
                 {
