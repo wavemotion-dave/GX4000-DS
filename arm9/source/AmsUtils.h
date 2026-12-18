@@ -114,7 +114,7 @@ extern u32 file_crc;
 extern u8 portA, portB, portC, portDIR;
 
 extern u8 ROM_Memory[MAX_ROM_SIZE];
-extern u8 RAM_Memory[0x10000];
+extern u8 RAM_Memory[0x20000];
 extern u8 CartBuffer[512*1024];
 
 extern u8 *MemoryMapR[4];

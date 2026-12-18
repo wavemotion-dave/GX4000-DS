@@ -72,7 +72,7 @@ u32 getCRC32(u8 *buf, u32 size)
 // Read the file in and compute CRC...
 // When this routine finishes, the file will be read into ROM_Memory[]
 // --------------------------------------------------------------------
-ITCM_CODE u32 getFileCrc(const char* filename)
+u32 getFileCrc(const char* filename)
 {
     u32 crc1 = 0;
     int bytesRead1 = 0;

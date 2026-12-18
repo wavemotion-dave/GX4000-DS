@@ -711,9 +711,8 @@ void MapPlayer1(void)
     myConfig.keymap[3]   = 3;    // NDS D-Pad mapped to Joystick RIGHT
     myConfig.keymap[4]   = 4;    // NDS A Button mapped to Joystick Fire 1
     myConfig.keymap[5]   = 5;    // NDS B Button mapped to Joystick Fire 2
-    
-    myConfig.keymap[6]   = 7;    // NDS X Button mapped to PAN DOWN
-    myConfig.keymap[7]   = 8;    // NDS X Button mapped to PAN UP
+    myConfig.keymap[6]   = 7;    // NDS X Button mapped to PAN UP
+    myConfig.keymap[7]   = 8;    // NDS Y Button mapped to PAN DOWN
     myConfig.keymap[8]   = 6;    // NDS START mapped to PAUSE
     myConfig.keymap[9]   = 6;    // NDS SELECT mapped to PAUSE
 }
@@ -1057,7 +1056,7 @@ u32 ReadFileCarefully(char *filename, u8 *buf, u32 buf_size, u32 buf_offset)
 //*****************************************************************************
 // Displays a message on the screen
 //*****************************************************************************
-ITCM_CODE void DSPrint(int iX,int iY,int iScr,char *szMessage)
+void DSPrint(int iX,int iY,int iScr,char *szMessage)
 {
   u16 *pusScreen,*pusMap;
   u16 usCharac;

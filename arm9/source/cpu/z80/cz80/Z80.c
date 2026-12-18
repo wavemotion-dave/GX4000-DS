@@ -53,28 +53,6 @@ extern u8 *MemoryMapW[4];
 extern unsigned char cpu_readport_ams(register unsigned short Port);
 extern void cpu_writeport_ams(register unsigned short Port,register unsigned char Value);
 
-ITCM_CODE __attribute__((noinline)) byte RdZ80_slow(word A)
-{
-    if (plus_asic_unlocked && plus_register_page)
-    {
-        return amstrad_asic_read(A);
-    }
-    
-    return MemoryMapR[(A)>>14][A];
-}
-
-ITCM_CODE __attribute__((noinline)) void WrZ80_slow(word A, byte value)
-{
-    if (plus_asic_unlocked && plus_register_page)
-    {
-        amstrad_asic_write(A, value);
-    }
-    else
-    {
-        MemoryMapW[(A)>>14][A] = value;
-    }
-}
-
 // ------------------------------------------------------------------------------
 // This is how we access the Z80 memory. We indirect through the MemoryMapR[] to
 // allow for easy mapping by the 128K machines. It's slightly slower than direct
@@ -87,7 +65,7 @@ inline __attribute__((always_inline)) byte OpZ80(word A)
 
 inline __attribute__((always_inline)) byte RdZ80(word A)
 {
-    if ((A & 0xC000) == 0x4000) return RdZ80_slow(A);
+    if ((A & 0xC000) == 0x4000 && plus_register_page) return amstrad_asic_read(A);
     else return MemoryMapR[(A)>>14][A];
 }
 
@@ -97,7 +75,7 @@ inline __attribute__((always_inline)) byte RdZ80(word A)
 // -------------------------------------------------------------------------------------------
 inline __attribute__((always_inline)) void WrZ80(word A, byte value)
 {
-    if ((A & 0xC000) == 0x4000) WrZ80_slow(A, value);
+    if ((A & 0xC000) == 0x4000 && plus_register_page) amstrad_asic_write(A, value);
     else MemoryMapW[(A)>>14][A] = value;
 }
 
@@ -408,7 +386,7 @@ void ResetZ80(Z80 *R)
 /** IntZ80() *************************************************/
 /** This function will generate interrupt of given vector.  **/
 /*************************************************************/
-ITCM_CODE void IntZ80(Z80 *R,word Vector)
+void IntZ80(Z80 *R,word Vector)
 {
     /* If HALTed, take CPU off HALT instruction */
     if(CPU.IFF&IFF_HALT) { CPU.PC.W++;CPU.IFF&=~IFF_HALT; }

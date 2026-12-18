@@ -145,8 +145,12 @@ static void plus_update_palette(u8 color)
     }
 }
 
+static u8 plus_palette_converted = 0;
 static void plus_enable_asic(void)
 {
+    if (plus_palette_converted) return;     // already in ASIC palette mode
+    plus_palette_converted = 1;
+        
     for (u8 color = 0; color < 32; color++)
     {
         u16 current;
@@ -196,11 +200,26 @@ static void plus_asic_lock_write(u8 value)
     {
         if (value == plus_unlock_sequence[plus_unlock_pos])
         {
+#if 0            
             if (++plus_unlock_pos == sizeof(plus_unlock_sequence) && plus_asic_unlocked)
             {
                 plus_asic_unlocked = 0;
                 plus_register_page = 0;
             }
+#else
+            if (++plus_unlock_pos == sizeof(plus_unlock_sequence) && plus_asic_unlocked)
+            {
+                plus_asic_unlocked = 0;
+                plus_register_page = 0;
+
+                // Discard any outstanding ASIC interrupt when the ASIC is locked.
+                plus_irq_pending = 0;
+
+                // CPU.IRequest == 0 is our marker for an asserted ASIC INT line.
+                if (CPU.IRequest == 0)
+                    CPU.IRequest = INT_NONE;
+            }
+#endif            
         }
         else
         {
@@ -219,8 +238,7 @@ static void plus_asic_lock_write(u8 value)
 
 ITCM_CODE u8 amstrad_asic_read(u16 address)
 {
-    
-    u16 offset = address - 0x4000;
+     u16 offset = address - 0x4000;
     u8 value = plus_asic_ram[offset];
     if (address < 0x5000)
     {
@@ -247,6 +265,7 @@ ITCM_CODE void amstrad_asic_write(u16 address, u8 value)
     u16 offset = address - 0x4000;
     u8 old_dma_status = plus_asic_ram[0x2C0F];
     plus_asic_ram[offset] = value;
+    
     if (address < 0x5000)
     {
         plus_asic_ram[offset] = value & 0x0F;
@@ -725,44 +744,61 @@ void CartLoad(void)
 // 4000-7FFF   RAM_1  RAM_1  RAM_5  RAM_3  RAM_4  RAM_5  RAM_6  RAM_7
 // 8000-BFFF   RAM_2  RAM_2  RAM_6  RAM_2  RAM_2  RAM_2  RAM_2  RAM_2
 // C000-FFFF   RAM_3  RAM_7  RAM_7  RAM_7  RAM_3  RAM_3  RAM_3  RAM_3
+// Which 16K RAM block (0-7) is mapped into each Z80 quarter for MMR bits 0-2.
+// Blocks 0-3 are the base 64K, blocks 4-7 are the 64K upgrade (contiguous in RAM_Memory).
+static const u8 RamBankTable[8][4] =
+{
+    {0,1,2,3},  // 0: 0-1-2-3
+    {0,1,2,7},  // 1: 0-1-2-7
+    {4,5,6,7},  // 2: 4-5-6-7
+    {0,3,2,7},  // 3: 0-3-2-7
+    {0,4,2,3},  // 4: 0-4-2-3
+    {0,5,2,3},  // 5: 0-5-2-3
+    {0,6,2,3},  // 6: 0-6-2-3
+    {0,7,2,3}   // 7: 0-7-2-3
+};
+
 ITCM_CODE void ConfigureMemory(void)
 {
-    u8 *LROM_Ptr;
-    u8 *UROM_Ptr;
-
     // ------------------------------------------------------------
     // CPC+ / GX4000 cartridge ROM selection.
     // ------------------------------------------------------------
+    u8 *UROM_Ptr;
     if (UROM & 0x80)      UROM_Ptr = CartBankPtr[UROM & 0x1F];
     else if (UROM == 7)   UROM_Ptr = CartBankPtr[3];
     else                  UROM_Ptr = CartBankPtr[1];
 
-    LROM_Ptr = CartBankPtr[plus_cart_bank & 0x07];
+    u8 *LROM_Ptr = CartBankPtr[plus_cart_bank & 0x07];
 
     // ------------------------------------------------------------
-    // GX4000 has 64K RAM. No RAM banking.
+    // 128K RAM. The RAM is always write-thru, so the write map always
+    // points at RAM even when ROM is mapped over it for reading.
+    //
+    // The Z80 core indexes with the full 16-bit address (no mask), so
+    // each entry is pre-biased by the quarter's base address (i * 0x4000).
     // ------------------------------------------------------------
-    MemoryMapR[0] = RAM_Memory;
-    MemoryMapR[1] = RAM_Memory;
-    MemoryMapR[2] = RAM_Memory;
-    MemoryMapR[3] = RAM_Memory;
+    const u8 *bank = RamBankTable[MMR & 0x07];
 
-    MemoryMapW[0] = RAM_Memory;
-    MemoryMapW[1] = RAM_Memory;
-    MemoryMapW[2] = RAM_Memory;
-    MemoryMapW[3] = RAM_Memory;
+    for (int i = 0; i < 4; i++)
+    {
+        u8 *p = RAM_Memory + ((int)bank[i] - i) * 0x4000;
+        MemoryMapR[i] = p;
+        MemoryMapW[i] = p;
+    }
 
-    // Upper ROM.
+    // Upper ROM (C000-FFFF).
     if (!(RMR & 0x08))
     {
         MemoryMapR[3] = UROM_Ptr - 0xC000;
     }
 
     // Lower cartridge ROM.
-    // The ASIC register page is independently decoded at 4000-7FFF.
+    // RMR2 mode 3 still maps the lower ROM at 0000-3FFF;
+    // the ASIC register page is independently decoded at 4000-7FFF.
     if (!(RMR & 0x04))
     {
-        MemoryMapR[plus_lower_rom_segment & 3] = LROM_Ptr - (0x4000 * (plus_lower_rom_segment & 3));
+        int seg = plus_lower_rom_segment & 3;
+        MemoryMapR[seg] = LROM_Ptr - (0x4000 * seg);
     }
 }
 
@@ -778,7 +814,6 @@ static inline void update_psg_bus(void)
             break;
     }
 }
-
 
 // -------------------------------------------------------------------------------------------
 // The CRTC and Joystick is read here... as well as the 'Pause' button on the console itself.
@@ -957,7 +992,7 @@ ITCM_CODE void cpu_writeport_ams(register unsigned short Port,register unsigned 
                 u8 pen = (PENR & 0x10) ? 16 : (PENR & 0x0F);
                 u8 color = ink_map[Value & 0x1F];
 
-                if (plus_asic_unlocked)
+                if (plus_asic_unlocked || plus_palette_converted)
                 {
                     plus_update_legacy_palette(pen, color);
                 }
@@ -1033,6 +1068,7 @@ void amstrad_reset(void)
     amstrad_set_palette();
 
     plus_asic_unlocked = 0;
+    plus_palette_converted = 0;
     plus_irq_pending = 0;
     plus_register_page = 0;
     plus_unlock_pos = 0;
@@ -1183,12 +1219,12 @@ ITCM_CODE u32 amstrad_run(void)
 
     if (vsync) // Will return non-zero if VSYNC started
     {
-             if (displayed_lines < 192) max_offset_y = 0;
-        else if (displayed_lines > 256) max_offset_y = 64;
-        else max_offset_y = displayed_lines - 192;
-        
         if (++refresh_tstates & 0x10) // Every 16 Frames, reset counters to prevent overflow
         {
+                 if (displayed_lines <= 192) max_offset_y = 0;
+            else if (displayed_lines >= 256) max_offset_y = 64;
+            else max_offset_y = displayed_lines - 192;
+
             refresh_tstates = 0;
             CPU.TStates = CPU.TStates - CPU.Target;
             CPU.Target = 0;
@@ -1215,6 +1251,7 @@ ITCM_CODE u32 amstrad_run(void)
             
             scanline_count = 0; // Will be incremented to 1 directly below
         }
+        displayed_lines = 0;
     }
     scanline_count++;
 

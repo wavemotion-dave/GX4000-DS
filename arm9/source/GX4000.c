@@ -41,12 +41,11 @@ u32 DX = 0;
 u32 DY = 0;
 
 
-u8 RAM_Memory[0x10000]      ALIGN(32) = {0};  // The Z80 Memory is 64K
+u8 RAM_Memory[0x20000]      ALIGN(32) = {0};  // The Z80 Memory is 64K
 u8 ROM_Memory[MAX_ROM_SIZE] ALIGN(32) = {0};  // This is where we keep the raw untouched file as read from the SD card (.CPR raw)
 u8 CartBuffer[512*1024]     ALIGN(32) = {0};  // And this is where we decode the .CPR to (binary ready to execute)
 
 s16 temp_offset   __attribute__((section(".dtcm"))) = 0;
-s16 perm_offset   __attribute__((section(".dtcm"))) = 0;
 u16 slide_dampen  __attribute__((section(".dtcm"))) = 0;
 u8 offset_allowed __attribute__((section(".dtcm"))) = 1;
 u8 pause_pressed  __attribute__((section(".dtcm"))) = 0;
@@ -305,7 +304,6 @@ void ResetAmstrad(void)
 
   bottom_screen = 0;
   temp_offset = 0;
-  perm_offset = 0;
   offset_allowed = 1;
 }
 
@@ -815,7 +813,7 @@ void DS4000_main(void)
                   {
                            if (keyCoresp[myConfig.keymap[i]] == META_KBD_PAUSE)     {pause_pressed = 10;}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_PAN_UP)    {temp_offset = -myConfig.offsetY;slide_dampen = 15;}
-                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_PAN_DN)    {temp_offset =  (max_offset_y-myConfig.offsetY);slide_dampen = 15;}
+                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_PAN_DN)    {temp_offset = (max_offset_y-myConfig.offsetY); if (temp_offset < 20) temp_offset = 20; slide_dampen = 15;}
                   }
               }
           }
@@ -1009,7 +1007,7 @@ ITCM_CODE void irqVBlank(void)
     }
 
     int cxBG = ((s16)myConfig.offsetX << 8);
-    int cyBG = ((s16)myConfig.offsetY+temp_offset+perm_offset) << 8;
+    int cyBG = ((s16)myConfig.offsetY+temp_offset) << 8;
     int xdxBG = ((320 / myConfig.scaleX) << 8) | (320 % myConfig.scaleX) ;
     int ydyBG = ((200 / myConfig.scaleY) << 8) | (200 % myConfig.scaleY);
 

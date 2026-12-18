@@ -73,6 +73,8 @@ u8  plus_row_advanced   __attribute__((section(".dtcm"))) = 0;   // ma_row curre
 u8  plus_row_locked     __attribute__((section(".dtcm"))) = 0;   // a split replaced ma_row while carried: it cannot be rolled back this row
 u32 plus_row_step       __attribute__((section(".dtcm"))) = 0;   // the amount the carry added (so it can be taken off again)
 
+u8 inks_stale_modes     __attribute__((section(".dtcm"))) = 0x0F;// bit per RMR mode whose pre-inked table is out of date
+
 static void crtc_plus_init_scroll_tables(void);
 
 // --- Rupture support (split screens) ---
@@ -212,7 +214,7 @@ ITCM_CODE void crtc_r52_int(void)
 // The CRTC raised VSYNC. The PPI bit and the Gate Array interrupt always happen, but
 // the 'monitor' only flies back if a sensible time has passed since the last one.
 // ------------------------------------------------------------------------------------
-ITCM_CODE static __attribute__((noinline)) void crtc_start_vsync(void)
+static __attribute__((noinline)) void crtc_start_vsync(void)
 {
     portB |= 0x01;        // Set VSYNC
     vsync_plus_two = 2;   // Interrupt in 2 raster lines
@@ -256,7 +258,7 @@ ITCM_CODE static __attribute__((noinline)) void crtc_start_vsync(void)
 // 1     0      8000 - BFFF         1    0       16KB
 // 1     1      C000 - FFFF         1    1       32KB
 // ------------------------------------------------------------------------------------
-ITCM_CODE void crtc_new_frame_coming_up(void)
+void crtc_new_frame_coming_up(void)
 {
     DISPEN = 1;     // Next 'frame' (or at least chunk of new screen) coming up... Display On
     amstrad_asic_reset_raster();
@@ -264,9 +266,7 @@ ITCM_CODE void crtc_new_frame_coming_up(void)
     raster_counter = 0; // For the 'Standard Driver'
 
     if (crtc_frames < 255) crtc_frames++;
-    displayed_lines = 0;
     screen_start = lines_since_flyback;
-
 
     // --------------------------------------------------------------------
     // With every new 'frame' we recompute the screen page and base offset
@@ -498,6 +498,12 @@ static inline void crtc_plus_scroll_pair(const u8 *line, u32 offset, u8 mode, u8
     }
 }
 
+#define PLUS_NEXT_WORD()                                                  \
+    do {                                                                  \
+        offset = (offset + 2) & (b32K_Mode_local ? 0x47FF : 0x07FF);      \
+        if (b32K_Mode_local && !(offset & 0x0FFF)) offset ^= 0x4000;      \
+    } while (0)
+
 ITCM_CODE u8 crtc_render_screen_line(void)
 {
     u8 vSyncDS = 0;             // To inform caller if we are at DS VSync
@@ -525,10 +531,10 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     // -------------------------------------------------
     if (inks_changed)
     {
-        compute_pre_inked(RMR & 0x03);
+        inks_stale_modes = 0x0F;    // every mode's table is out of date; rebuild lazily when a line uses it
         inks_changed = 0;
     }
-
+    
     // -------------------------------------------
     // Increment R52 every horizontal flyback and
     // see if we should fire the raster interrupt.
@@ -683,7 +689,15 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                 {
                     pixelPtr2K = cpc_ScreenPage + (((VLC + plus_vertical_scroll) & 7) * 2048);
                     offset = ma_row;
-                    crtc_map_plus_video_address(&pixelPtr2K, &offset, ma_row);
+                    if (b32K_Mode_local)
+                    {
+                        if ((offset & 0x0FFF) >= 0x0800) offset += 0x4000;
+                        offset &= 0x47FF;
+                    }
+                    else
+                    {
+                        crtc_map_plus_video_address(&pixelPtr2K, &offset, ma_row);
+                    }
                 }
                 else if (myConfig.crtcDriver == CRTC_DRV_NORMAL)
                 {
@@ -705,6 +719,12 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                 }
 
                 u8 mode = RMR & 0x03;
+                
+                if (inks_stale_modes & (1 << mode))
+                {
+                    compute_pre_inked(mode);
+                    inks_stale_modes &= ~(1 << mode);
+                }                
 
                 if (mode == 0x00) // Mode 0 (160x256)
                 {
@@ -716,7 +736,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                         {
                             *vidBufDS++ = border_color_local;
                             *vidBufDS++ = border_color_local;
-                            offset = (offset + 2) & 0x07FF;
+                            PLUS_NEXT_WORD();
                             x = 1;
                         }
 
@@ -725,10 +745,10 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                             for (; x < CRTC[1]; x++)
                             {
                                 u8 b0, b1;
-                                crtc_plus_scroll_pair(pixelPtr2K, offset, 0, plus_horizontal_scroll, &b0, &b1);
+                                crtc_plus_scroll_pair(pixelPtr2K + (offset & 0x4000), offset & 0x07FF, 0, plus_horizontal_scroll, &b0, &b1);
                                 *vidBufDS++ = pre_inked_mode0[b0];
                                 *vidBufDS++ = pre_inked_mode0[b1];
-                                offset = (offset + 2) & 0x07FF;
+                                PLUS_NEXT_WORD();
                             }
                         }
                         else
@@ -738,7 +758,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                                 uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
                                 *vidBufDS++ = pre_inked_mode0[pixel16 & 0xFF];
                                 *vidBufDS++ = pre_inked_mode0[pixel16 >> 8];
-                                offset = (offset + 2) & 0x07FF;
+                                PLUS_NEXT_WORD();
                             }
                         }
                     }
@@ -772,7 +792,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                         {
                             *vidBufDS++ = border_color_local;
                             *vidBufDS++ = border_color_local;
-                            offset = (offset + 2) & 0x07FF;
+                            PLUS_NEXT_WORD();
                             x = 1;
                         }
 
@@ -781,10 +801,10 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                             for (; x < CRTC[1]; x++)
                             {
                                 u8 b0, b1;
-                                crtc_plus_scroll_pair(pixelPtr2K, offset, 1, plus_horizontal_scroll, &b0, &b1);
+                                crtc_plus_scroll_pair(pixelPtr2K + (offset & 0x4000), offset & 0x07FF, 1, plus_horizontal_scroll, &b0, &b1);
                                 *vidBufDS++ = pre_inked_mode1[b0];
                                 *vidBufDS++ = pre_inked_mode1[b1];
-                                offset = (offset + 2) & 0x07FF;
+                                PLUS_NEXT_WORD();
                             }
                         }
                         else
@@ -794,7 +814,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                                 uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
                                 *vidBufDS++ = pre_inked_mode1[pixel16 & 0xFF];
                                 *vidBufDS++ = pre_inked_mode1[pixel16 >> 8];
-                                offset = (offset + 2) & 0x07FF;
+                                PLUS_NEXT_WORD();
                             }
                         }
                     }
@@ -828,7 +848,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                         {
                             *vidBufDS++ = border_color_local;
                             *vidBufDS++ = border_color_local;
-                            offset = (offset + 2) & 0x07FF;
+                            PLUS_NEXT_WORD();
                             x = 1;
                         }
 
@@ -837,7 +857,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                             uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
                             *vidBufDS++ = pre_inked_mode2c[pixel16 & 0xFF];
                             *vidBufDS++ = pre_inked_mode2c[pixel16 >> 8];
-                            offset = (offset + 2) & 0x07FF;
+                            PLUS_NEXT_WORD();
                         }
                     }
                     else
@@ -901,7 +921,13 @@ ITCM_CODE u8 crtc_render_screen_line(void)
         if (amstrad_asic_split_address(VCC, VLC, &split_address))
         {
             ma_row = (u32)split_address << 1;
-            if (plus_row_advanced) plus_row_locked = 1;   // ma_row now IS the split row for the rest of this char row
+            if (plus_row_advanced) plus_row_locked = 1;
+            else if (plus_vertical_scroll)
+            {
+                plus_row_advanced = 1;
+                plus_row_step = 0;
+                plus_row_locked = 1;
+            }
         }
     }
 

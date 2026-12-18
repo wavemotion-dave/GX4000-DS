@@ -99,7 +99,6 @@ extern u32 VTAC;
 extern u8  DISPEN;
 
 extern s16 temp_offset;
-extern s16 perm_offset;
 extern u16 slide_dampen;
 
 extern int current_ds_line;
