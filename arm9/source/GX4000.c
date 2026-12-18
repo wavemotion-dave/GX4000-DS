@@ -577,6 +577,10 @@ void DS4000_main(void)
         {
             display_frame = (emuTotFrames & 1);
         }
+        else
+        {
+            display_frame = 1;
+        }
         
         // -----------------------------------------------------------------------
         // We only support PAL 50 frames as this is an Amstrad GX4000 from the UK
