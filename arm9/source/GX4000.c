@@ -50,16 +50,6 @@ u16 slide_dampen  __attribute__((section(".dtcm"))) = 0;
 u8 offset_allowed __attribute__((section(".dtcm"))) = 1;
 u8 pause_pressed  __attribute__((section(".dtcm"))) = 0;
 
-// ----------------------------------------------------------------------------
-// We track the most recent directory and file loaded... both the initial one
-// (for the CRC32) and subsequent additional tape loads (Side 2, Side B, etc)
-// ----------------------------------------------------------------------------
-static char cmd_line_file[256];
-char initial_file[MAX_FILENAME_LEN] = "";
-char initial_path[MAX_FILENAME_LEN] = "";
-char last_path[MAX_FILENAME_LEN]    = "";
-char last_file[MAX_FILENAME_LEN]    = "";
-
 // --------------------------------------------------
 // A few housekeeping vars to help with emulation...
 // --------------------------------------------------
@@ -90,9 +80,11 @@ u8 backgroundRender  __attribute__((section(".dtcm"))) = 0;       // Set to 1 to
 u32 last_frame_mode2  __attribute__((section(".dtcm"))) = 0;      // To track number of mode2 draws - for auto-scaling use...
 u32 last_frame_mode1  __attribute__((section(".dtcm"))) = 0;      // To track number of mode1 draws - for auto-scaling use...
 
+u8 display_frame      __attribute__((section(".dtcm"))) = 1;      // DS-Lite has frameskip (as does Sonic for DSi)
+
 u8 bStartSoundEngine = 0;      // Set to true to unmute sound after 1 frame of rendering...
 int bg0, bg1, bg0b, bg1b;      // Some vars for NDS background screen handling
-u16 vusCptVBL = 0;             // We use this as a basic timer for the Mario sprite... could be removed if another timer can be utilized
+u16 vusCptVBL = 0;             // We use this as a basic timer for intro screen...
 u8 touch_debounce = 0;         // A bit of touch-screen debounce
 u8 key_debounce = 0;           // A bit of key debounce to ensure the key is held pressed for a minimum amount of time
 
@@ -111,7 +103,7 @@ u16 keyCoresp[MAX_KEY_OPTIONS] __attribute__((section(".dtcm"))) = {
     JST_RIGHT,          // 3
     JST_FIRE1,          // 4
     JST_FIRE2,          // 5
-    
+
     META_KBD_PAUSE,     // 6
     META_KBD_PAN_UP,    // 7
     META_KBD_PAN_DN     // 8
@@ -248,7 +240,7 @@ void setupStream(void)
 void sound_chip_reset()
 {
   s16 mixbufAY[4];
-  
+
   //  ----------------------------------------
   //  The AY sound chip for the Amstrad CPC
   //  ----------------------------------------
@@ -259,7 +251,7 @@ void sound_chip_reset()
   last_sample = ((s16*)mixbufAY)[3]; // To avoid initial pop-click coming out of mute
 
   memset(mixbufAY, 0x00, sizeof(mixbufAY));
-  
+
   mixer_read = mixer_write = 0;
   memset(mixer, 0x00, sizeof(mixer));
 }
@@ -433,10 +425,10 @@ u8 handle_gx4000_keyboard_press(u16 iTx, u16 iTy)  // Amstrad CPC keyboard
 // Slide-n-Glide D-pad keeps moving in the last known direction for a few more
 // frames to help make those hairpin turns up and off ladders much easier...
 // ----------------------------------------------------------------------------
-u8 slide_n_glide_key_up = 0;
-u8 slide_n_glide_key_down = 0;
-u8 slide_n_glide_key_left = 0;
-u8 slide_n_glide_key_right = 0;
+static u8 slide_n_glide_key_up = 0;
+static u8 slide_n_glide_key_down = 0;
+static u8 slide_n_glide_key_left = 0;
+static u8 slide_n_glide_key_right = 0;
 
 static u8 dampen = 0;
 static u8 bWasOffsetShift = 0;
@@ -549,7 +541,7 @@ void DS4000_main(void)
             TIMER1_DATA = 0;
             TIMER1_CR=TIMER_ENABLE | TIMER_DIV_1024;
             emuFps = emuActFrames;
-            if (myGlobalConfig.showFPS)
+            if (myGlobalConfig.debugger) // Show FPS with any debug
             {
                 // Due to minor sampling of the frame rate, 49,50 and 51
                 // pretty much all represent full-speed so just show 50fps.
@@ -560,23 +552,35 @@ void DS4000_main(void)
                 szChai[1] = '0' + (emuFps%100) / 10;
                 szChai[2] = '0' + (emuFps%100) % 10;
                 szChai[3] = 0;
-                DSPrint(28,0,6,szChai);
+                DSPrint(29,0,6,szChai);
             }
             DisplayStatusLine(false);
             emuActFrames = 0;
         }
+        
         emuActFrames++;
 
         // Render the previous frame as we work on the next one...
-        if (isDSiMode())
+        if (isDSiMode() && !myConfig.frameSkip)
         {
             backgroundRender = 0x80 | (emuTotFrames & 1);
         }
+        
         emuTotFrames++;
-
-        // --------------------------------------------------------------------
-        // We only support PAL 50 frames as this is an Amstrad CPC from the UK
-        // --------------------------------------------------------------------
+        
+        // ------------------------------------------------------------
+        // Setup for possible frameksip - the DS-Lite is only able to
+        // show every other frame while the DSi generally shows all
+        // frames with the exception of hard-hitting games like Sonic.
+        // ------------------------------------------------------------
+        if (myConfig.frameSkip)
+        {
+            display_frame = (emuTotFrames & 1);
+        }
+        
+        // -----------------------------------------------------------------------
+        // We only support PAL 50 frames as this is an Amstrad GX4000 from the UK
+        // -----------------------------------------------------------------------
         if (++timingFrames == 50)
         {
             TIMER2_CR=0;
@@ -593,7 +597,7 @@ void DS4000_main(void)
         // ----------------------------------------------------------------------
         while (TIMER2_DATA < 653*(timingFrames+1))
         {
-            if (myGlobalConfig.showFPS == 2) break;   // If Full Speed, break out...
+            if (myGlobalConfig.debugger == 1) break;   // If Full Speed, break out...
         }
 
       // If the Z80 Debugger is enabled, call it
@@ -859,7 +863,7 @@ void useVRAM(void)
   vramSetBankF(VRAM_F_LCD);        // Not using this for video but 16K of faster RAM always useful!   Mapped at 0x06890000 -   ..
   vramSetBankG(VRAM_G_LCD);        // Not using this for video but 16K of faster RAM always useful!   Mapped at 0x06894000 -   ..
   vramSetBankH(VRAM_H_LCD);        // Not using this for video but 32K of faster RAM always useful!   Mapped at 0x06898000 -   ..
-  vramSetBankI(VRAM_I_LCD);        // Not using this for video but 16K of faster RAM always useful!   Mapped at 0x068A0000 -   
+  vramSetBankI(VRAM_I_LCD);        // Not using this for video but 16K of faster RAM always useful!   Mapped at 0x068A0000 -
 }
 
 void TopScreenOptions(void)
@@ -991,9 +995,6 @@ void HandleBrightness(void)
 #define VCOUNT *((u16*)(0x4000006))
 ITCM_CODE void irqVBlank(void)
 {
-    // Manage time
-    vusCptVBL++;
-    
     if (file_size == 0) return;
 
     // --------------------------------------------------------------------------------------
@@ -1020,7 +1021,7 @@ ITCM_CODE void irqVBlank(void)
     {
         xdxBG = ((320 / mode1_scale) << 8) | (320 % mode1_scale);
     }
-    
+
     // ---------------------------------------------------------------
     // This whole jitter section is an attempt to trick the eye.
     // Most of our rendering is done at 320 pixels but the poor
@@ -1039,7 +1040,7 @@ ITCM_CODE void irqVBlank(void)
     REG_BG3X = cxBG + 64;
     REG_BG3Y = cyBG + 48;
 
-    jitter_phase ^= 1;    
+    jitter_phase ^= 1;
 
     REG_BG2PA = xdxBG;
     REG_BG2PD = ydyBG;
@@ -1108,34 +1109,9 @@ int main(int argc, char **argv)
   // Do an initial load of the Favorites file
   LoadFavorites();
 
-  //  Handle command line argument... mostly for TWL++
-  if  (argc > 1)
-  {
-      //  We want to start in the directory where the file is being launched...
-      if  (strchr(argv[1], '/') != NULL)
-      {
-          static char  path[128];
-          strcpy(path,  argv[1]);
-          char  *ptr = &path[strlen(path)-1];
-          while (*ptr !=  '/') ptr--;
-          ptr++;
-          strcpy(cmd_line_file,  ptr);
-          *ptr=0;
-          chdir(path);
-      }
-      else
-      {
-          strcpy(cmd_line_file,  argv[1]);
-      }
-  }
-  else
-  {
-      cmd_line_file[0]=0; // No file passed on command line...
-
-      chdir("/roms");       // Try to start in roms area... doesn't matter if it fails
-      chdir("cpc");         // And try to start in the subdir /cpc... doesn't matter if it fails.
-      chdir("gx4000");      // And try to start in the subdir /gx4000... doesn't matter if it fails.
-  }
+  chdir("/roms");       // Try to start in roms area... doesn't matter if it fails
+  chdir("cpc");         // And try to start in the subdir /cpc... doesn't matter if it fails.
+  chdir("gx4000");      // And try to start in the subdir /gx4000... doesn't matter if it fails.
 
   SoundPause();
 
@@ -1159,7 +1135,7 @@ int main(int argc, char **argv)
     BottomScreenKeyboard();
     DS4000_main();
   }
-  
+
   return(0);
 }
 

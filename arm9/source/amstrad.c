@@ -28,7 +28,6 @@ u8  portB               __attribute__((section(".dtcm"))) = 0xFF;
 u8  portC               __attribute__((section(".dtcm"))) = 0x00;
 u8  portDIR             __attribute__((section(".dtcm"))) = 0x00;
 
-u32 last_file_size      __attribute__((section(".dtcm"))) = 0;
 u32 scanline_count      __attribute__((section(".dtcm"))) = 1;
 
 u8 MMR                  __attribute__((section(".dtcm"))) = 0x00;
@@ -159,7 +158,7 @@ static void plus_enable_asic(void)
 {
     if (plus_palette_converted) return;     // already in ASIC palette mode
     plus_palette_converted = 1;
-        
+
     for (u8 color = 0; color < 32; color++)
     {
         u16 current;
@@ -209,13 +208,6 @@ static void plus_asic_lock_write(u8 value)
     {
         if (value == plus_unlock_sequence[plus_unlock_pos])
         {
-#if 0            
-            if (++plus_unlock_pos == sizeof(plus_unlock_sequence) && plus_asic_unlocked)
-            {
-                plus_asic_unlocked = 0;
-                plus_register_page = 0;
-            }
-#else
             if (++plus_unlock_pos == sizeof(plus_unlock_sequence) && plus_asic_unlocked)
             {
                 plus_asic_unlocked = 0;
@@ -228,7 +220,6 @@ static void plus_asic_lock_write(u8 value)
                 if (CPU.IRequest == 0)
                     CPU.IRequest = INT_NONE;
             }
-#endif            
         }
         else
         {
@@ -265,7 +256,7 @@ ITCM_CODE u8 amstrad_asic_read(u16 address)
     {
         value &= 0x0F;
     }
-    
+
     return value;
 }
 
@@ -274,7 +265,7 @@ ITCM_CODE void amstrad_asic_write(u16 address, u8 value)
     u16 offset = address - 0x4000;
     u8 old_dma_status = plus_asic_ram[0x2C0F];
     plus_asic_ram[offset] = value;
-    
+
     if (address < 0x5000)
     {
         plus_asic_ram[offset] = value & 0x0F;
@@ -867,7 +858,7 @@ ITCM_CODE unsigned char cpu_readport_ams(register unsigned short Port)
                     {
                         // Otherwise return Keyboard bits...
                         u8 keyBits = 0x00;
-                        
+
                         switch (portC & 0xF)
                         {
                             case 0x03:
@@ -956,7 +947,7 @@ ITCM_CODE void cpu_writeport_ams(register unsigned short Port,register unsigned 
                     {
                         portC &= ~(1 << bit);
                     }
-                    
+
                     update_psg_bus();
                 }
                 else // Port Direction...
@@ -1199,7 +1190,7 @@ void amstrad_reset(void)
 ITCM_CODE u32 amstrad_run(void)
 {
     if (file_size == 0) return 1;
-    
+
     processDirectAudio();   // Grab 2 samples...
 
     // -----------------------------------------------------------------------
@@ -1210,7 +1201,7 @@ ITCM_CODE u32 amstrad_run(void)
     // -----------------------------------------------------------------------
     CPU.Target += 128;
     ExecZ80(CPU.Target);
-    
+
     processDirectAudio();   // And grab 2 more...
 
     // Process 1 scanline for the mighty CRTC controller chip
@@ -1258,7 +1249,7 @@ ITCM_CODE u32 amstrad_run(void)
                     CPU.TStates = 0;    // And start CPU counting over
                 }
             }
-            
+
             scanline_count = 0; // Will be incremented to 1 directly below
         }
         displayed_lines = 0;

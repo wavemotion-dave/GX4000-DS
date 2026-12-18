@@ -20,7 +20,7 @@
 #define MAX_ROM_SIZE               (1024*1024) // CPR files max is 512K but some CPRs are slightly larger before unpacking...
 
 #define MAX_CONFIGS                 1024
-#define CONFIG_VERSION              0x0002
+#define CONFIG_VERSION              0x0003
 
 #define AMSTRAD_FILE                0x01
 #define DIRECTORY                   0x02
@@ -35,9 +35,6 @@
 
 #define CRTC_DRV_NORMAL             0   // The more strict CRTC driver with semi-accurate Rupture handling
 #define CRTC_DRV_FORGIVING          1   // The more forgiving CRTC driver needed for some games
-
-extern char last_path[MAX_FILENAME_LEN];
-extern char last_file[MAX_FILENAME_LEN];
 
 extern u32 pre_inked_mode0[256];
 extern u32 pre_inked_mode1[256];
@@ -73,16 +70,14 @@ struct __attribute__((__packed__)) GlobalConfig_t
     char szLastPath[MAX_FILENAME_LEN+1];
     char reserved1[MAX_FILENAME_LEN+1];
     char reserved2[MAX_FILENAME_LEN+1];
-    u8  showFPS;
     u8  keyboardDim;
+    u8  debugger;
     u8  global_00;
     u8  global_01;
     u8  global_02;
     u8  global_03;
     u8  global_04;
     u8  global_05;
-    u8  global_06;
-    u8  debugger;
     u32 config_checksum;
 };
 
@@ -95,7 +90,7 @@ struct __attribute__((__packed__)) Config_t
     u8  autoSize;
     u8  screenTop;
     u8  crtcDriver;
-    u8  reserved0;
+    u8  frameSkip;
     u8  reserved1;
     u8  reserved2;
     u8  reserved3;

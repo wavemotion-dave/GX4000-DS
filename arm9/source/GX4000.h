@@ -111,9 +111,6 @@ extern u32 raster_counter;
 extern u8  vSyncSeen;
 extern u8  display_disable_in;
 
-extern char initial_file[];
-extern char initial_path[];
-
 extern u8 kbd_keys_pressed;
 extern u8 kbd_keys[12];
 extern u16 emuFps;
@@ -126,7 +123,6 @@ extern u16 keyCoresp[MAX_KEY_OPTIONS];
 extern u16 NDS_keyMap[];
 extern u8  soundEmuPause;
 extern int bg0, bg1, bg0b, bg1b;
-extern u32 last_file_size;
 extern u8  b32K_Mode;
 extern u8  r0_trick_hold;
 extern u32 ma_row;
@@ -142,6 +138,7 @@ extern u8  early_top;
 extern u8  early_hold;
 extern u8  tall_screen;
 extern u8  overscan_hold;
+extern u8  display_frame;
 
 extern u8 DS4000ChooseGame(void);
 extern void CartLoad(void);

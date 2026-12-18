@@ -35,9 +35,9 @@ int         ucGameChoice = -1;
 FIAmstrad   gpFic[MAX_FILES];
 char        szName[256];
 char        szFile[256];
-u32         file_size = 0;
 char        strBuf[40];
 u8          bShowInstructions = 0;
+u32         file_size __attribute__((section(".dtcm"))) = 0;
 
 struct Config_t         AllConfigs[MAX_CONFIGS];
 struct Config_t         myConfig __attribute((aligned(4))) __attribute__((section(".dtcm")));
@@ -721,7 +721,6 @@ void SetDefaultGlobalConfig(void)
 {
     // A few global defaults...
     memset(&myGlobalConfig, 0x00, sizeof(myGlobalConfig));
-    myGlobalConfig.showFPS        = 0;    // Don't show FPS counter by default
     myGlobalConfig.debugger       = 0;    // Debugger is not shown by default
 }
 
@@ -741,7 +740,7 @@ void SetDefaultGameConfig(void)
     myConfig.autoSize    = 1;                       // Default to Auto-Size the screen
     myConfig.screenTop   = 0;                       // Normal screen top position
     myConfig.crtcDriver  = CRTC_DRV_NORMAL;         // Default is normal CRTC driver
-    myConfig.reserved0   = 0;
+    myConfig.frameSkip   = (isDSiMode() ? 0:1);     // DS-Lite has frameskip
     myConfig.reserved1   = 0;
     myConfig.reserved2   = 0;
     myConfig.reserved3   = 0;
@@ -806,6 +805,8 @@ void ApplyGameTweaks(char *filename)
     if (strstr(szName, "DIZZY-III")     != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
     if (strstr(szName, "DIZZY III")     != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
     if (strstr(szName, "FANTASY WORLD") != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
+    
+    if (strstr(szName, "SONIC")         != 0)   myConfig.frameSkip = 1;                     // Sonic GX hits the emulator hard... need some frameskip    
 }
 
 // -------------------------------------------------------------------------
@@ -861,6 +862,7 @@ const struct options_t Option_Table[2][20] =
         {"AUTO SIZE",      {"OFF", "ON"},                                                                                           &myConfig.autoSize,          2},
         {"AUTO FIRE",      {"OFF", "ON"},                                                                                           &myConfig.autoFire,          2},
         {"SCREEN TOP",     {"+0","+1","+2","+3","+4","+5","+6","+7","+8","+9","+10","+11","+12","+13","+14","+15","+16"},           &myConfig.screenTop,        17},
+        {"FRAME SKIP",     {"OFF", "ON"},                                                                                           &myConfig.frameSkip,         2},
         {"NDS D-PAD",      {"NORMAL", "DIAGONALS", "SLIDE-N-GLIDE"},                                                                &myConfig.dpad,              3},
         {"A BUTTON",       {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[4],         9},
         {"B BUTTON",       {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[5],         9},
@@ -870,8 +872,7 @@ const struct options_t Option_Table[2][20] =
         {"SELECT",         {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[9],         9},
         {"KEYBD BRIGHT",   {"MAX BRIGHT", "DIM", "DIMMER", "DIMMEST"},                                                              &myGlobalConfig.keyboardDim, 4},
 #if 1                                          
-        {"FPS",            {"OFF", "ON", "ON FULLSPEED"},                                                                           &myGlobalConfig.showFPS,     3},
-        {"DEBUGGER",       {"OFF", "BAD OPS", "DEBUG", "FULL DEBUG"},                                                               &myGlobalConfig.debugger,    4},
+        {"DEBUGGER",       {"OFF", "FPS", "DEBUG", "FULL DEBUG"},                                                               &myGlobalConfig.debugger,    4},
 #endif        
 
         {NULL,             {"",      ""},                                                                                           NULL,                        1},
@@ -1251,22 +1252,14 @@ void getfile_crc(const char *filename)
 u8 loadgame(const char *filename)
 {
   u8 bOK = 0;
-  int romSize = 0;
 
   FILE* handle = fopen(filename, "rb");
   if (handle != NULL)
   {
-    // Save the initial filename and file - we need it for save/restore of state
-    strcpy(initial_file, filename);
-    getcwd(initial_path, MAX_FILENAME_LEN);
-
     // Get file size the 'fast' way - use fstat() instead of fseek() or ftell()
     struct stat stbuf;
     (void)fstat(fileno(handle), &stbuf);
-    romSize = stbuf.st_size;
     fclose(handle); // We only need to close the file - the game ROM is now sitting in ROM_Memory[] from the getFileCrc() handler
-
-    last_file_size = (u32)romSize;
   }
 
   return bOK;

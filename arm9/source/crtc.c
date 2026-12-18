@@ -176,7 +176,7 @@ void crtc_reset(void)
     CRTC[16] = 0;
     CRTC[17] = 0;
     CRTC[31] = 0; // CRTC v0
-    
+
     crtc_plus_init_scroll_tables();
 
     // Clear the screen
@@ -275,7 +275,7 @@ void crtc_new_frame_coming_up(void)
     r12_screen_offset = (((u16)(CRTC[12] & 3) << 8) | CRTC[13]) << 1;
     u32 ma_start_address = (((u32)CRTC[12] & 0x3F) << 9) | ((u32)CRTC[13] << 1);
     ma_row = ma_start_address;
-    
+
     plus_vscroll_latched = amstrad_asic_vscroll();
     plus_sscr_latched = amstrad_asic_sscr();
 
@@ -536,18 +536,16 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     u8 vSyncDS = 0;             // To inform caller if we are at DS VSync
     u32 *vidBufDS;              // This is where we draw to on the DS LCD
     u8  local_uses_plus_addressing = crtc_uses_plus_addressing();
-    
+
     u8 live_vscroll = amstrad_asic_vscroll();
 
     u8 plus_vertical_scroll = live_vscroll ? plus_vscroll_latched : 0;
-    
+
     // SSCR horizontal delay may be changed during the frame (for split-screen
     // effects), so sample it for each rendered scanline. Keep vertical scroll
     // frame-latched as before.
     u8 plus_sscr_line = amstrad_asic_sscr();
     u8 plus_horizontal_scroll = plus_sscr_line & 0x0F;
-    
-    u8 display_frame = (isDSiMode() ? 1 : (emuTotFrames & 1));  // DSi shows all frames... DS-Lite every other...
 
     adjust_just_started = 0;
     raster_counter++;
@@ -561,7 +559,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
         inks_stale_modes = 0x0F;    // every mode's table is out of date; rebuild lazily when a line uses it
         inks_changed = 0;
     }
-    
+
     // -------------------------------------------
     // Increment R52 every horizontal flyback and
     // see if we should fire the raster interrupt.
@@ -664,7 +662,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
         vSyncDS = 1;            // Inform caller of frame end - our DS 'vSync' if you will...
     }
 
-    if (isDSiMode())
+    if (isDSiMode() && !myConfig.frameSkip)
     {
         vidBufDS = (u32*)(((u32)(emuTotFrames & 1) ? PING_A:PING_B) + (current_ds_line * 512));
     }
@@ -703,7 +701,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     }
 
     u8 *spriteLine = (u8 *)vidBufDS;
-    
+
     if ((current_ds_line & 0xFFFFFF00) == 0)
     {
         if (display_frame)
@@ -741,12 +739,12 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                 }
 
                 u8 mode = RMR & 0x03;
-                
+
                 if (inks_stale_modes & (1 << mode))
                 {
                     compute_pre_inked(mode);
                     inks_stale_modes &= ~(1 << mode);
-                }                
+                }
 
                 if (mode == 0x00) // Mode 0 (160x256)
                 {
@@ -771,7 +769,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                                 *vidBufDS++ = pre_inked_mode0[packed & 0xFFu];
                                 *vidBufDS++ = pre_inked_mode0[packed >> 8];
 
-                                PLUS_NEXT_WORD();                            
+                                PLUS_NEXT_WORD();
                             }
                         }
                         else
