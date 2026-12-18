@@ -727,20 +727,20 @@ void SetDefaultGlobalConfig(void)
 
 void SetDefaultGameConfig(void)
 {
-    myConfig.game_crc    = 0;    // No game in this slot yet
+    myConfig.game_crc    = 0;                       // No game in this slot yet
 
-    MapPlayer1();                // Default to Player 1 Joystick mapping
+    MapPlayer1();                                   // Default to Player 1 Joystick mapping
 
-    myConfig.autoFire    = 0;                           // Default to no auto-fire on either button
-    myConfig.dpad        = DPAD_NORMAL;                 // Normal DPAD use - mapped to joystick
-    myConfig.offsetX     = 0;                           // Push the side border off the main display
-    myConfig.offsetY     = 0;                           // Push the top border off the main display
-    myConfig.scaleX      = 256;                         // Scale the 320 pixels of display to the DS 256 pixels (squashed... booo!)
-    myConfig.scaleY      = 200;                         // Scale the 200 pixels of display to the DS 200 (yes, there is only 192 so this will cut... use PAN UP/DN)
-
-    myConfig.autoSize    = 1;                           // Default to Auto-Size the screen
-    myConfig.screenTop   = 0;                           // Normal screen top position
-    myConfig.crtcDriver  = CRTC_DRV_NORMAL;             // Default is normal CRTC driver
+    myConfig.autoFire    = 0;                       // Default to no auto-fire on either button
+    myConfig.dpad        = DPAD_NORMAL;             // Normal DPAD use - mapped to joystick
+    myConfig.offsetX     = 0;                       // Push the side border off the main display
+    myConfig.offsetY     = 0;                       // Push the top border off the main display
+    myConfig.scaleX      = 256;                     // Scale the 320 pixels of display to the DS 256 pixels (squashed... booo!)
+    myConfig.scaleY      = 200;                     // Scale the 200 pixels of display to the DS 200 (yes, there is only 192 so this will cut... use PAN UP/DN)
+                                                    
+    myConfig.autoSize    = 1;                       // Default to Auto-Size the screen
+    myConfig.screenTop   = 0;                       // Normal screen top position
+    myConfig.crtcDriver  = CRTC_DRV_NORMAL;         // Default is normal CRTC driver
     myConfig.reserved0   = 0;
     myConfig.reserved1   = 0;
     myConfig.reserved2   = 0;
@@ -869,7 +869,7 @@ const struct options_t Option_Table[2][20] =
         {"START",          {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[8],         9},
         {"SELECT",         {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[9],         9},
         {"KEYBD BRIGHT",   {"MAX BRIGHT", "DIM", "DIMMER", "DIMMEST"},                                                              &myGlobalConfig.keyboardDim, 4},
-#if 1                                           
+#if 0                                           
         {"FPS",            {"OFF", "ON", "ON FULLSPEED"},                                                                           &myGlobalConfig.showFPS,     3},
         {"DEBUGGER",       {"OFF", "BAD OPS", "DEBUG", "FULL DEBUG"},                                                               &myGlobalConfig.debugger,    4},
 #endif        

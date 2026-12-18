@@ -325,7 +325,7 @@ static ITCM_CODE __attribute__((noinline)) void crtc_next_char_row(void)
             DISPEN = 0; // Turn off display (render border)
         }
 
-        if (VCC == CRTC[7]) // Vertical Sync reached?
+        if ((VCC == CRTC[7]) && (VCC != (u32)(CRTC[4] + 1))) // Vertical Sync reached?
         {
             crtc_start_vsync();
         }
