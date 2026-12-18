@@ -869,7 +869,7 @@ const struct options_t Option_Table[2][20] =
         {"START",          {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[8],         9},
         {"SELECT",         {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[9],         9},
         {"KEYBD BRIGHT",   {"MAX BRIGHT", "DIM", "DIMMER", "DIMMEST"},                                                              &myGlobalConfig.keyboardDim, 4},
-#if 0                                           
+#if 1                                          
         {"FPS",            {"OFF", "ON", "ON FULLSPEED"},                                                                           &myGlobalConfig.showFPS,     3},
         {"DEBUGGER",       {"OFF", "BAD OPS", "DEBUG", "FULL DEBUG"},                                                               &myGlobalConfig.debugger,    4},
 #endif        

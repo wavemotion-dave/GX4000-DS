@@ -133,15 +133,24 @@ static void plus_update_legacy_palette(u8 pen, u8 color)
 
 static void plus_update_palette(u8 color)
 {
-    plus_palette_index[color] = plus_color_index(color);
+    u8 new_color = plus_color_index(color);
+
+    plus_palette_index[color] = new_color;
+
     if (color < 17)
     {
-        INK[color] = plus_palette_index[color];
-        if (color == 16)
+        if (INK[color] != new_color)
         {
-            border_color = (INK[16] << 24) | (INK[16] << 16) | (INK[16] << 8) | INK[16];
+            INK[color] = new_color;
+
+            if (color == 16)
+            {
+                border_color = (INK[16] << 24) | (INK[16] << 16) |
+                               (INK[16] << 8) | INK[16];
+            }
+
+            inks_changed = 1;
         }
-        inks_changed = 1;
     }
 }
 
@@ -1024,12 +1033,13 @@ ITCM_CODE void cpu_writeport_ams(register unsigned short Port,register unsigned 
                 }
                 else
                 {
+#if 0 // TBD: Restore if any regressions...
                     // Are we changing graphic modes?
                     if ((RMR & 0x03) != (Value & 0x03))
                     {
                         inks_changed = 1; // Force ink change
                     }
-
+#endif
                     RMR = Value;
                     if (RMR & 0x10)
                     {

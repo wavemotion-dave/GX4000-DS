@@ -450,17 +450,49 @@ static inline u8 crtc_plus_scroll_byte(const u8 *line, u32 offset, u8 mode, u8 s
     }
 }
 
-static inline void crtc_plus_scroll_pair(const u8 *line, u32 offset, u8 mode, u8 sscr, u8 *out0, u8 *out1)
+static inline u16 crtc_plus_scroll_pair0(const u8 *line, u32 offset, u8 sscr)
 {
     u32 idx = offset & 0x07FFu;
-    u32 m = mode;
-    u32 shift_pixels = (m == 0u) ? (u32)(sscr >> 2) : (u32)(sscr >> 1);
-    u32 pixels_per_byte = (m == 0u) ? 2u : 4u;
+    u32 shift_pixels = (u32)(sscr >> 2);
+
+    if (shift_pixels > 2u)
+    {
+        u32 b0 = crtc_plus_scroll_byte(line, idx, 0, sscr);
+        u32 b1 = crtc_plus_scroll_byte(line, (idx + 1u) & 0x07FFu, 0, sscr);
+        return (u16)(b0 | (b1 << 8));
+    }
+
+    u32 curr = line[idx];
+    u32 next = line[(idx + 1u) & 0x07FFu];
+
+    if (shift_pixels == 0u)
+        return (u16)(curr | (next << 8));
+
+    u32 prev = line[(idx - 1u) & 0x07FFu];
+
+    u32 shift = shift_pixels << 2;
+    u32 inv_shift = 8u - shift;
+
+    u32 d0 = crtc_plus_decode0[prev];
+    u32 d1 = crtc_plus_decode0[curr];
+    u32 d2 = crtc_plus_decode0[next];
+
+    u32 out0 = crtc_plus_encode0[((d0 << inv_shift) | (d1 >> shift)) & 0xFFu];
+    u32 out1 = crtc_plus_encode0[((d1 << inv_shift) | (d2 >> shift)) & 0xFFu];
+
+    return (u16)(out0 | (out1 << 8));
+}
+
+static inline void crtc_plus_scroll_pair1(const u8 *line, u32 offset, u8 sscr, u8 *out0, u8 *out1)
+{
+    u32 idx = offset & 0x07FFu;
+    u32 shift_pixels = (u32)(sscr >> 1);
+    u32 pixels_per_byte = 4u;
 
     if (shift_pixels > pixels_per_byte)
     {
-        *out0 = crtc_plus_scroll_byte(line, idx, mode, sscr);
-        *out1 = crtc_plus_scroll_byte(line, (idx + 1u) & 0x07FFu, mode, sscr);
+        *out0 = crtc_plus_scroll_byte(line, idx, 1, sscr);
+        *out1 = crtc_plus_scroll_byte(line, (idx + 1u) & 0x07FFu, 1, sscr);
         return;
     }
 
@@ -476,26 +508,13 @@ static inline void crtc_plus_scroll_pair(const u8 *line, u32 offset, u8 mode, u8
 
     u32 prev = line[(idx - 1u) & 0x07FFu];
 
-    if (m == 0u)
-    {
-        u32 shift = shift_pixels << 2;
-        u32 inv_shift = 8u - shift;
-        u32 d0 = crtc_plus_decode0[prev];
-        u32 d1 = crtc_plus_decode0[curr];
-        u32 d2 = crtc_plus_decode0[next];
-        *out0 = crtc_plus_encode0[((d0 << inv_shift) | (d1 >> shift)) & 0xFFu];
-        *out1 = crtc_plus_encode0[((d1 << inv_shift) | (d2 >> shift)) & 0xFFu];
-    }
-    else
-    {
-        u32 shift = shift_pixels << 1;
-        u32 inv_shift = 8u - shift;
-        u32 d0 = crtc_plus_decode1[prev];
-        u32 d1 = crtc_plus_decode1[curr];
-        u32 d2 = crtc_plus_decode1[next];
-        *out0 = crtc_plus_encode1[((d0 << inv_shift) | (d1 >> shift)) & 0xFFu];
-        *out1 = crtc_plus_encode1[((d1 << inv_shift) | (d2 >> shift)) & 0xFFu];
-    }
+    u32 shift = shift_pixels << 1;
+    u32 inv_shift = 8u - shift;
+    u32 d0 = crtc_plus_decode1[prev];
+    u32 d1 = crtc_plus_decode1[curr];
+    u32 d2 = crtc_plus_decode1[next];
+    *out0 = crtc_plus_encode1[((d0 << inv_shift) | (d1 >> shift)) & 0xFFu];
+    *out1 = crtc_plus_encode1[((d1 << inv_shift) | (d2 >> shift)) & 0xFFu];
 }
 
 #define PLUS_NEXT_WORD()                                                  \
@@ -744,11 +763,12 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                         {
                             for (; x < CRTC[1]; x++)
                             {
-                                u8 b0, b1;
-                                crtc_plus_scroll_pair(pixelPtr2K + (offset & 0x4000), offset & 0x07FF, 0, plus_horizontal_scroll, &b0, &b1);
-                                *vidBufDS++ = pre_inked_mode0[b0];
-                                *vidBufDS++ = pre_inked_mode0[b1];
-                                PLUS_NEXT_WORD();
+                                u16 packed = crtc_plus_scroll_pair0(pixelPtr2K + (offset & 0x4000), offset & 0x07FF, plus_horizontal_scroll);
+
+                                *vidBufDS++ = pre_inked_mode0[packed & 0xFFu];
+                                *vidBufDS++ = pre_inked_mode0[packed >> 8];
+
+                                PLUS_NEXT_WORD();                            
                             }
                         }
                         else
@@ -801,7 +821,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                             for (; x < CRTC[1]; x++)
                             {
                                 u8 b0, b1;
-                                crtc_plus_scroll_pair(pixelPtr2K + (offset & 0x4000), offset & 0x07FF, 1, plus_horizontal_scroll, &b0, &b1);
+                                crtc_plus_scroll_pair1(pixelPtr2K + (offset & 0x4000), offset & 0x07FF, plus_horizontal_scroll, &b0, &b1);
                                 *vidBufDS++ = pre_inked_mode1[b0];
                                 *vidBufDS++ = pre_inked_mode1[b1];
                                 PLUS_NEXT_WORD();
