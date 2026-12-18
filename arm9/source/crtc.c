@@ -531,6 +531,36 @@ static __attribute__((noinline)) u8 *plus_next_page(u32 ma_x, u32 raster_base)
             pixelPtr2K = plus_next_page(ma_x, plus_raster_base);      \
     } while (0)
 
+// ------------------------------------------------------------------------------------
+// CPC+ split screen. Normal screens: evaluated at the end of the CRTC line in
+// crtc_render_screen_line() as always. 'Heavy' split screens (the game reprograms
+// SPLT/SSA/SSCR for every character row - Sonic GX title) are evaluated after the
+// second half of the scanline has run (crtc_plus_split_late, called from amstrad_run)
+// so the game's register writes for this row are all in before the split is taken.
+// ------------------------------------------------------------------------------------
+static u8 plus_split_vscroll __attribute__((section(".dtcm"))) = 0; // vertical scroll in force for the line just rendered
+
+static ITCM_CODE __attribute__((noinline)) void crtc_plus_split_apply(void)
+{
+    u16 split_address;
+    if (amstrad_asic_split_address(VCC, VLC, &split_address))
+    {
+        ma_row = (u32)split_address << 1;
+        if (plus_row_advanced) plus_row_locked = 1;
+        else if (plus_split_vscroll)
+        {
+            plus_row_advanced = 1;
+            plus_row_step = 0;
+            plus_row_locked = 1;
+        }
+    }
+}
+
+ITCM_CODE void crtc_plus_split_late(void)
+{
+    if (crtc_uses_plus_addressing() && amstrad_asic_split_heavy()) crtc_plus_split_apply();
+}
+
 ITCM_CODE u8 crtc_render_screen_line(void)
 {
     u8 vSyncDS = 0;             // To inform caller if we are at DS VSync
@@ -671,6 +701,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
         vidBufDS = (u32*)(0x06000000 + (current_ds_line * 512));
     }
 
+    // Poor man horizontal scroll...
     if (CRTC[3] & 1) vidBufDS++;
 
     u32 border_color_local = border_color;
@@ -938,18 +969,8 @@ ITCM_CODE u8 crtc_render_screen_line(void)
         // lines) move it on now, ready for the next row.
         if (VLC >= CRTC[9] && !plus_row_advanced && CRTC[1] <= CRTC[0]) ma_row += prev_r1_step;
 
-        u16 split_address;
-        if (amstrad_asic_split_address(VCC, VLC, &split_address))
-        {
-            ma_row = (u32)split_address << 1;
-            if (plus_row_advanced) plus_row_locked = 1;
-            else if (plus_vertical_scroll)
-            {
-                plus_row_advanced = 1;
-                plus_row_step = 0;
-                plus_row_locked = 1;
-            }
-        }
+        plus_split_vscroll = plus_vertical_scroll;
+        if (!amstrad_asic_split_heavy()) crtc_plus_split_apply();   // original timing for everything but heavy-split screens
     }
 
     if (DISPEN && (displayed_lines < 1000)) displayed_lines++;

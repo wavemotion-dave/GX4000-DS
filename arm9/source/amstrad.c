@@ -87,6 +87,15 @@ static u8 plus_raster_line          __attribute__((section(".dtcm"))) = 0;
 static u16 plus_raster_vpos         __attribute__((section(".dtcm"))) = 0;
 static u8 plus_split_line           __attribute__((section(".dtcm"))) = 0;
 static u16 plus_split_address       __attribute__((section(".dtcm"))) = 0;
+
+// Sonic GX title screen: the game rewrites SPLT/SSA/SSCR for every character row, right around the middle of
+// the first scanline of the row (after the line SPLT names has already been drawn). Such a screen is detected
+// by the number of SPLT writes per CRTC frame and handled by the 'heavy' split rule below. Everything else
+// keeps the original split behavior.
+static u8  plus_split_writes        __attribute__((section(".dtcm"))) = 0;      // SPLT writes this frame
+static u8  plus_split_writes_last   __attribute__((section(".dtcm"))) = 0;      // SPLT writes last frame
+static u16 plus_split_wr_eval       __attribute__((section(".dtcm"))) = 0xFFFF; // first end-of-line check that sees the last SPLT write
+static u16 plus_split_last_eval     __attribute__((section(".dtcm"))) = 0xFFFF; // line index of the most recent split check
 static u8 plus_sscr                 __attribute__((section(".dtcm"))) = 0;
 static u16 plus_dma_address[3]      __attribute__((section(".dtcm")));
 static u16 plus_dma_repeat[3]       __attribute__((section(".dtcm")));
@@ -130,7 +139,7 @@ static void plus_update_legacy_palette(u8 pen, u8 color)
 }
 
 
-static void plus_update_palette(u8 color)
+ITCM_CODE static void plus_update_palette(u8 color)
 {
     u8 new_color = plus_color_index(color);
 
@@ -315,8 +324,15 @@ ITCM_CODE void amstrad_asic_write(u16 address, u8 value)
         switch (address)
         {
             case 0x6800: plus_raster_line = value; break;
-            case 0x6801: plus_split_line = value; break;
-            case 0x6802: plus_split_address = (plus_split_address & 0x00FF) | ((u16)value << 8); break;
+            case 0x6801:
+            {
+                plus_split_line = value;
+                if (plus_split_writes < 255) plus_split_writes++;
+                u16 lr = (u16)(((VCC & 31) << 3) | (VLC & 7));                      // last scanline rendered
+                plus_split_wr_eval = (lr == plus_split_last_eval) ? (lr + 1) : lr;  // already checked? then the next line's check is the first to see it
+                break;
+            }
+            case 0x6802: plus_split_address = (plus_split_address & 0x00FF) | ((u16)(value & 0x3F) << 8); break;
             case 0x6803: plus_split_address = (plus_split_address & 0x3F00) | value; break;
             case 0x6804: plus_sscr = value; break;
         }
@@ -511,6 +527,14 @@ u8 amstrad_asic_raster_irq_active(void)
 void amstrad_asic_reset_raster(void)
 {
     plus_raster_vpos = 0;
+    plus_split_writes_last = plus_split_writes;
+    plus_split_writes = 0;
+}
+
+// Non-zero when the game reprograms the split many times per frame (per-row parallax, Sonic GX title)
+u8 amstrad_asic_split_heavy(void)
+{
+    return plus_split_writes_last >= 8;
 }
 
 void amstrad_asic_check_raster(void)
@@ -526,13 +550,23 @@ void amstrad_asic_check_raster(void)
 
 u8 amstrad_asic_split_address(u32 line, u32 raster, u16 *address)
 {
-    if (plus_asic_unlocked && plus_split_line != 0 &&
-        ((((line & 31) << 3) | (raster & 7)) == plus_split_line))
+    u32 idx = ((line & 31) << 3) | (raster & 7);
+    plus_split_last_eval = (u16)idx;
+
+    if (!plus_asic_unlocked || plus_split_line == 0) return 0;
+
+    u32 target = plus_split_line;                           // original behavior: split at the end of line SPLT
+    if (plus_split_writes_last >= 8 && plus_split_wr_eval >= plus_split_line)
     {
-        *address = plus_split_address;
-        return 1;
+        // Per-row reprogramming: SPLT was written after its own line had been drawn. Carry the split out at
+        // the end of the first line that is after SPLT and after the write (all three registers are in by then).
+        target = plus_split_line + 1;
+        if (plus_split_wr_eval > target) target = plus_split_wr_eval;
     }
-    return 0;
+    if (idx != target) return 0;
+
+    *address = plus_split_address;
+    return 1;
 }
 
 u8 amstrad_asic_vscroll(void)
@@ -1024,13 +1058,6 @@ ITCM_CODE void cpu_writeport_ams(register unsigned short Port,register unsigned 
                 }
                 else
                 {
-#if 0 // TBD: Restore if any regressions...
-                    // Are we changing graphic modes?
-                    if ((RMR & 0x03) != (Value & 0x03))
-                    {
-                        inks_changed = 1; // Force ink change
-                    }
-#endif
                     RMR = Value;
                     if (RMR & 0x10)
                     {
@@ -1079,6 +1106,10 @@ void amstrad_reset(void)
     plus_raster_vpos = 0;
     plus_split_line = 0;
     plus_split_address = 0;
+    plus_split_writes = 0;
+    plus_split_writes_last = 0;
+    plus_split_wr_eval = 0xFFFF;
+    plus_split_last_eval = 0xFFFF;
     plus_sscr = 0;
     memset(plus_dma_address, 0, sizeof(plus_dma_address));
     memset(plus_dma_repeat, 0, sizeof(plus_dma_repeat));
@@ -1217,6 +1248,8 @@ ITCM_CODE u32 amstrad_run(void)
     ExecZ80(CPU.Target);
     plus_dma_scanline();
     amstrad_asic_deliver_irq();   // DMA 'INT' commands
+
+    crtc_plus_split_late();       // Heavy-split screens evaluate the split here, after the whole line has run
 
     if (vsync) // Will return non-zero if VSYNC started
     {

@@ -150,6 +150,8 @@ extern u8 crtc_render_screen_line(void);
 extern void crtc_reset(void);
 extern void crtc_r52_int(void);
 extern void crtc_write_register(u8 reg, u8 value);
+extern void crtc_plus_split_late(void);
+extern u8 amstrad_asic_split_heavy(void);
 extern void BottomScreenOptions(void);
 extern void TopScreenOptions(void);
 extern void TopScreenImage(void);
