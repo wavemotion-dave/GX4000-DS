@@ -67,6 +67,12 @@ of respect and love. Thank you Alan.
 
 The GX4000-DS emulator is offered as-is, without any warranty.
 
+Installing the Emulator :
+-----------------------
+This emulator is designed to run via Twilight Menu++ or Unlaunch... but there may be other ways of loading it. All you need on your SD card is the GX4000-DS.NDS file which is self-contained.
+DLDI patching should not be needed on most modern homebrew launchers... but if your older card requires it, you should patch it so that the FAT library can read/write files. It is beyond
+the scope of this readme file to get homebrew software running on your DS/DSi handheld... but there are lots of tutorials out there if you search.
+
 Loading Games :
 -----------------------
 Simply click on the Cartridge Slot on the lower graphic to pick your .CPR game. The game should load up and start playing within a second or two.
