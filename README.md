@@ -117,7 +117,7 @@ to find combinations that allow a great many Amstrad CPC games to play well enou
 Known Issues :
 -----------------------
 * Sonic GX has some glitches - mainly in the title screen due to the numerous split-screen techniques used for the parallax scrolling. My emulator timing is not perfect... but the game is playable.
-* Meganolup has some missing menu text that is unexplained. Gameplay is okay though you will want to shift the screen and scale it up a bit.
+* Meganolup has some missing menu text in the English version - that appears to be a bug in the actual EN release. Use the FR version.
 
 Version History :
 -----------------------
