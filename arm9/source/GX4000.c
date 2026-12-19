@@ -603,6 +603,8 @@ void DS4000_main(void)
         {
             if (myGlobalConfig.debugger == 1) break;   // If Full Speed, break out...
         }
+        
+        if (render_snow) RenderSnow();
 
       // If the Z80 Debugger is enabled, call it
       if (myGlobalConfig.debugger >= 2)
@@ -653,6 +655,7 @@ void DS4000_main(void)
                     DS4000ChooseGame();
                     if (ucGameChoice != -1)
                     {
+                        render_snow = 0;        // Turn off snow display
                         ReadFileCRCAndConfig(); // Get CRC32 of the file and read the config/keys
                         ResetAmstrad();
                     }
@@ -898,28 +901,70 @@ void DS4000Init(void)
   DS4000FindFiles();
 }
 
+#define VRAM_E_TEMP   ((u8*)0x06880000)
+#define VRAM_E_SIZE   (64*1024)
+
+static inline u32 LZ77DecompSize(const void *src)
+{
+    return (*(const u32*)src) >> 8;     // Upper 24 bits of the header = decompressed size
+}
+
+// ---------------------------------------------------------------------------------------
+// Decompress tiles+map into the spare VRAM_E bank (not displayed so no glitching),
+// then blast it all over to the visible sub-screen VRAM in one quick burst in VBlank.
+// 'setupBgs' is true when the BGs need to be (re)initialised as part of the swap.
+// ---------------------------------------------------------------------------------------
+static void BottomScreenLoadGfx(const void *tiles, const void *map, const void *pal, bool setupBgs)
+{
+    u32 tSize = (LZ77DecompSize(tiles) + 3) & ~3;
+    u32 mSize = (LZ77DecompSize(map)   + 3) & ~3;
+    bool useTemp = ((tSize + mSize) <= VRAM_E_SIZE);
+
+    if (useTemp)
+    {
+        vramSetBankE(VRAM_E_LCD);       // Make sure E is plain LCD-mapped scratch RAM at 0x06880000
+        decompress(tiles, VRAM_E_TEMP,         LZ77Vram);
+        decompress(map,   VRAM_E_TEMP + tSize, LZ77Vram);
+    }
+
+    swiWaitForVBlank();                 // Everything visible happens right after this
+
+    if (setupBgs)
+    {
+        bg0b = bgInitSub(0, BgType_Text8bpp, BgSize_T_256x256, 31,0);
+        bg1b = bgInitSub(1, BgType_Text8bpp, BgSize_T_256x256, 29,0);
+        bgSetPriority(bg0b,1); bgSetPriority(bg1b,0);
+    }
+
+    if (useTemp)
+    {
+        dmaCopyWords(3, VRAM_E_TEMP,         bgGetGfxPtr(bg0b),        tSize);
+        dmaCopyWords(3, VRAM_E_TEMP + tSize, (void*)bgGetMapPtr(bg0b), mSize);
+    }
+    else    // Too big for the scratch bank - fall back to the old direct decompress
+    {
+        decompress(tiles, bgGetGfxPtr(bg0b),        LZ77Vram);
+        decompress(map,   (void*)bgGetMapPtr(bg0b), LZ77Vram);
+    }
+
+    dmaCopy((void*)pal, (void*)BG_PALETTE_SUB, 256*2);
+}
+
 void BottomScreenOptions(void)
 {
-    swiWaitForVBlank();
-
     if (bottom_screen != 1)
     {
         // ---------------------------------------------------
         // Put up the options select screen background...
         // ---------------------------------------------------
-        bg0b = bgInitSub(0, BgType_Text8bpp, BgSize_T_256x256, 31,0);
-        bg1b = bgInitSub(1, BgType_Text8bpp, BgSize_T_256x256, 29,0);
-        bgSetPriority(bg0b,1);bgSetPriority(bg1b,0);
-
-        decompress(mainmenuTiles, bgGetGfxPtr(bg0b), LZ77Vram);
-        decompress(mainmenuMap, (void*) bgGetMapPtr(bg0b), LZ77Vram);
-        dmaCopy((void*) mainmenuPal,(void*) BG_PALETTE_SUB,256*2);
+        BottomScreenLoadGfx(mainmenuTiles, mainmenuMap, mainmenuPal, true);
 
         unsigned short dmaVal = *(bgGetMapPtr(bg1b)+24*32);
         dmaFillWords(dmaVal | (dmaVal<<16),(void*) bgGetMapPtr(bg1b),32*24*2);
     }
     else // Just clear the screen
     {
+        swiWaitForVBlank();
         for (u8 i=0; i<24; i++)  DSPrint(0,i,0,"                                ");
     }
 
@@ -931,22 +976,16 @@ void BottomScreenOptions(void)
 // ---------------------------------------------------------------------------
 void BottomScreenKeyboard(void)
 {
-    swiWaitForVBlank();
-
     //  Init bottom screen for GX4000 Console
-    decompress(gx4000_emuTiles, bgGetGfxPtr(bg0b),  LZ77Vram);
-    decompress(gx4000_emuMap, (void*) bgGetMapPtr(bg0b),  LZ77Vram);
-    dmaCopy((void*) bgGetMapPtr(bg0b)+32*30*2,(void*) bgGetMapPtr(bg1b),32*24*2);
-    dmaCopy((void*) gx4000_emuPal,(void*) BG_PALETTE_SUB,256*2);
+    BottomScreenLoadGfx(gx4000_emuTiles, gx4000_emuMap, gx4000_emuPal, false);
 
-    unsigned  short dmaVal = *(bgGetMapPtr(bg1b)+24*32);
-    dmaFillWords(dmaVal | (dmaVal<<16),(void*)  bgGetMapPtr(bg1b),32*24*2);
+    unsigned short dmaVal = *(bgGetMapPtr(bg1b)+24*32);
+    dmaFillWords(dmaVal | (dmaVal<<16),(void*) bgGetMapPtr(bg1b),32*24*2);
 
     bottom_screen = 2;
 
     DisplayStatusLine(true);
 }
-
 
 void ShowInstructions(void)
 {
@@ -996,10 +1035,46 @@ void HandleBrightness(void)
     }
 }
 
+void RenderSnow(void)
+{
+    static u32 seed = 0x12345678;
+    
+    u8 *dst = (u8 *)0x06000000;
+
+    for (int y = 0; y < 192; y++)
+    {
+        u32 *out = (u32 *)(dst + y * 512);
+
+        for (int x = 0; x < 128; x++)
+        {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+
+            u32 pixels = 0;
+
+            for (int p = 0; p < 4; p++)
+            {
+                seed >>= 2;
+
+                // Dark-biased grayscale noise
+                u8 c = 252 + (seed & 3);
+                
+                pixels |= (u32)c << (p * 8);
+            }
+
+            out[x] = pixels;
+        }
+    }
+}
+
 #define VCOUNT *((u16*)(0x4000006))
 ITCM_CODE void irqVBlank(void)
 {
-    if (file_size == 0) return;
+    if (file_size == 0)
+    {
+        return;
+    }
 
     // --------------------------------------------------------------------------------------
     // Check if we are double-buffering and copy the buffered screen to the main LCD display
@@ -1083,6 +1158,8 @@ int main(int argc, char **argv)
      iprintf("Unable to initialize libfat!\n");
      return -1;
   }
+  
+  render_snow = 0;
 
   lcdMainOnTop();
 

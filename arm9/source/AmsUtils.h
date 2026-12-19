@@ -123,6 +123,7 @@ extern int ucGameChoice;
 
 extern u8 plus_asic_unlocked;
 extern u8 plus_register_page;
+extern u8 render_snow;
 
 extern u8 CPC_palette[32 * 3];
 
@@ -149,5 +150,8 @@ extern void BufferKey(u8 key);
 extern void BufferKeys(char *keys);
 extern void ProcessBufferedKeys(void);
 extern void DS4000ChangeKeymap(void);
+extern void RenderSnow(void);
+extern void ClearLCD(void);
+extern void useVRAM(void);
 
 #endif // _AMSUTILS_H_

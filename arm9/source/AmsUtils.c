@@ -37,6 +37,7 @@ char        szName[256];
 char        szFile[256];
 char        strBuf[40];
 u8          bShowInstructions = 0;
+u8          render_snow = 0;
 u32         file_size __attribute__((section(".dtcm"))) = 0;
 
 struct Config_t         AllConfigs[MAX_CONFIGS];
@@ -1156,8 +1157,9 @@ u8 AmstradInit(char *szGame)
     REG_BG3PA = xdxBG;
     REG_BG3PD = ydyBG;
     
-    extern void useVRAM(void);
     useVRAM();
+    
+    render_snow = 1;
 
     RetFct = loadgame(szGame);       // Load up the GX4000 game
 
@@ -1230,6 +1232,18 @@ void amstrad_set_palette(void)
     SPRITE_PALETTE[uBcl] = RGB15(r,g,b);
     BG_PALETTE[uBcl] = RGB15(r,g,b);
   }
+  
+  // Reserve final 4 palette entries for TV snow.
+  // These are independent of the CPC/ASIC palette.
+  BG_PALETTE[252] = RGB15(0,  0,  0);
+  BG_PALETTE[253] = RGB15(10, 10, 10);
+  BG_PALETTE[254] = RGB15(21, 21, 21);
+  BG_PALETTE[255] = RGB15(31, 31, 31);
+
+  SPRITE_PALETTE[252] = RGB15(0,  0,  0);
+  SPRITE_PALETTE[253] = RGB15(10, 10, 10);
+  SPRITE_PALETTE[254] = RGB15(21, 21, 21);
+  SPRITE_PALETTE[255] = RGB15(31, 31, 31);  
 }
 
 
@@ -1314,6 +1328,15 @@ void intro_logo(void)
   while (!bOK) { if ( !(keysCurrent() & 0x1FFF) ) bOK=true; }
 
   FadeToColor(1,BLEND_FADE_WHITE | BLEND_SRC_BG0 | BLEND_DST_BG0,3,16,3);
+  
+  // Clear the screen
+  ClearLCD();
+}
+
+void ClearLCD(void)
+{
+  memset((u8*)(0x06000000), 0x00, 0x20000);
+  memset((u8*)(0x06020000), 0x00, 0x20000);  
 }
 
 // -------------------------------------------

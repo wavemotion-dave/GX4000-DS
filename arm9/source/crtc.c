@@ -1054,7 +1054,4 @@ void crtc_reset(void)
     CRTC[31] = 0; // CRTC v0
 
     crtc_plus_init_scroll_tables();
-
-    // Clear the screen
-    memset((u8*)(0x06000000), 0x00, 0x20000);
 }
