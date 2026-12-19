@@ -344,7 +344,6 @@ ITCM_CODE void amstrad_asic_write(u16 address, u8 value)
             case 0x6C00:
             case 0x6C01:
                 plus_dma_address[0] = plus_asic_ram[0x2C00] | (plus_asic_ram[0x2C01] << 8);
-                plus_asic_ram[0x2C0F] &= ~0x01;
                 break;
             case 0x6C02:
                 plus_dma_prescaler[0] = value + 1;

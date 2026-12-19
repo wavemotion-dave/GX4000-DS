@@ -1,8 +1,125 @@
 # GX4000-DS
 
-(c) 2026 wavemotion-dave
-
 ![GX4000](extras/gx4000.png)
 
 ![splash_top](arm9/gfx_data/splash_top.png)
 ![splash](arm9/gfx_data/splash.png)
+
+GX4000-DS is an Amstrad GX-4000 Emulator for the DS/DSi/XL/LL
+
+The Amstrad GX-4000 was released in September 1990 and was discontinued a year later
+having sold not more than about 30,000 units (some estimates say as few as 15,000).
+
+The GX-4000 includes the 'Plus' ASIC of the CPC-Plus line. This brings greater graphics
+capability and some advanced line interrupt handling and DMA sound handling to improve
+the quality of gameplay. Sadly, very few commercial games even took advantage of these
+new abilities... fortunately the homebrew scene is finally taking advantage!
+
+This emulator is not perfect - but it should be capable enough to render most games
+playable on the tiny handheld so you can get your Amstrad gaming on-the-go!
+
+# Donations Welcome (but never required!)
+
+These hobby emulators have been a labor of love. An embarrassing amount of development time has gone into it as I've strived to provide an enjoyable retro experience on the DS handheld. It's free to use and always will be, however if you feel inclined to buy me a virtual coffee for the effort, that would be beyond amazing!
+
+[<img src="https://github.com/user-attachments/assets/ab67686c-2168-46a3-b39f-77b5f5fef5d0">](https://ko-fi.com/wavemotiondave)
+
+Features :
+-----------------------
+* Emulates the Amstrad GX-4000 with Plus ASIC capabilities
+* Emulates a built-in 128K of RAM (normal GX-4000 is 64K but this lets you play a few more homebrew conversions)
+* Loads standard .CPR cartridge files up to 512K
+* Emulates CRTC Type 3 roughly - with provisions to handle split screen, rupture, smooth vertical scroll and a reasonable facsimile of smooth horizontal scroll.
+* Full button mapping - supporting all 3 possible joystick buttons of the Amstrad as well as mapping buttons to keyboard keys.
+
+
+Copyright :
+-----------------------
+GX4000-DS is Copyright (c) 2026 Dave Bernazzani (wavemotion-dave)
+
+Bits of pieces of this emulator have been glued and attached from 
+a large number of sources - along with a healthy amount of code by 
+this author to pull it all together. Although it was hard to trace 
+everything to the original sources, I believe all sources have 
+released their material under the GNU General Public License and, 
+as such, the GX4000-DS emulator follows suit.
+
+If I've misrepresented any previous authors work here, please
+contact me and I'll put it right.
+
+* CrocoDS: CPC Emulator for the DS - Copyright (c) 2013 Miguel Vanhove (Kyuran)
+* Win-CPC: Amstrad CPC Emulator - Copyright (c) 2012 Ludovic Deplanque.
+* Caprice32: Amstrad CPC Emulator - Copyright (c) 1997-2004 Ulrich Doewich.
+* Arnold: Amstrad CPC Emulator - Copyright (c) 1995-2002, 2007 Andreas Micklei and Kevin Thacker
+* CPCEC: Amstrad CPC Emulator - Copyright (c) 2020-2025 CNGSOFT
+
+As far as I'm concerned, you can use this code in whatever way suits you provided you 
+continue to release the sources under the original copyright notice (see below) which
+appeared to be the intention of all the pioneers who came before me.
+
+The sound driver (ay38910) are libraries from FluBBa (Fredrik Ahlström) 
+and those copyrights remain his.
+
+Royalty Free Music for the opening jingle provided by Anvish Parker
+
+The Amstrad CPC logo is used without permission but with the maximum
+of respect and love. Thank you Alan.
+
+The GX4000-DS emulator is offered as-is, without any warranty.
+
+Loading Games :
+-----------------------
+Simply click on the Cartridge Slot on the lower graphic to pick your .CPR game. The game should load up and start playing within a second or two.
+
+![image](./extras/lower.png)
+
+Configuration and Key Mapping :
+-----------------------
+Any of the non shoulder buttons can be mapped to any joystick button and/or keyboard key.
+
+![image](./extras/config.png)
+
+The shoulder buttons are special:
+
+Shoulder button L + D-Pad for offset (shift screen up/down/left/right)
+Shoulder button R + D-Pad for scale (turn off auto-scale otherwise screen will just snap back)
+
+In addition, pressing the Left+Right Shoulder Buttons and holding X for a half second will swap the LCD screens top/bottom. Remember, the DS is only touch-sensitive on the bottom screen so touching the top won't do anything.
+
+The DS screen at 256x192 pixels is no match for the GX4000 which utilizes one of three modes:
+
+* Mode 0: 160x200 in 16 colors
+* Mode 1: 320x200 in 4 colors
+* Mode 1: 640x200 in 2 colors
+
+Further, the 200 vertical pixels is often extended via programming techniques that allow for even more vertical 
+resolution - I've seen some games like Bomb Jack Extra Sugar and the official Ocean Donkey Kong that utilize as
+much as 256 pixels of vertical resolution - and we simply can't display that many pixel rows on our poor DS.
+
+And, if that wasn't complicated enough... the Amstrad CRTC chip can be programmed to vary the horizontal rendering
+as well... so the poor DS really has a lot to cope with!
+
+To that end, you will have to get creative and understand the tools available in the emulator to help you get the
+game running as best we can. This includes Pan Up/Down, Offset and Pan-and-Scan features I've added to this emulator.
+
+Of primary importance is the L/R buttons to shift/scale the screen as the Amstrad
+CPC will often utilize more pixels than the DS has resolution (192 vertical pixels)
+so you will be forced to either compress (squash) the screen or else position the 
+screen carefully and map one of the buttons to PAN UP or PAN DOWN the screen briefly.
+
+This works really well for games that show status or score at the top or bottom of 
+the screen but otherwise doesn't really affect the main gameplay area. I tend to use the X button
+to PAN UP or PAN DOWN depending on where the score/status portion of the screen is displayed
+for a given game.  Some games you may want to map one button to PAN UP and another to PAN DOWN 
+and keep the central part of the game visible on the main display. Experiment and you should be able
+to find combinations that allow a great many Amstrad CPC games to play well enough to enjoy!
+
+Known Issues :
+-----------------------
+* Sonic GX has some glitches - mainly in the title screen due to the numerous split-screen techniques used for the parallax scrolling. My emulator timing is not perfect... but the game is playable.
+* Meganolup has some missing menu text that is unexplained. Gameplay is okay though you will want to shift the screen and scale it up a bit.
+
+Version History :
+-----------------------
+Version 1.0 - ??-Dec-2026 by wavemotion-dave
+* Soon...
