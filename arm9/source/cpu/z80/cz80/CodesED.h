@@ -106,7 +106,8 @@ case LD_A_I:
   break;
 
 case LD_A_R:
-  CPU.AF.B.h=(CPU.R&0x7F) | CPU.R_HighBit;  // The R is a 7-bit refresh counter with a 'secret' flag at the high bit that a few odd games take advantage of
+  CPU.R = (CPU.TStates >> 3) & 0x7F;   // Not quite as accurate as counting R with each M1 fetch but good enough and faster
+  CPU.AF.B.h=(CPU.R | CPU.R_HighBit);  // The R is a 7-bit refresh counter with a 'secret' flag at the high bit that a few odd games take advantage of
   CPU.AF.B.l=(CPU.AF.B.l&C_FLAG)|(CPU.IFF&IFF_2? P_FLAG:0)|ZSTable[CPU.AF.B.h];
   break;
 

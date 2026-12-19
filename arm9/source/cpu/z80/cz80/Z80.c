@@ -58,7 +58,7 @@ extern void cpu_writeport_ams(register unsigned short Port,register unsigned cha
 // allow for easy mapping by the 128K machines. It's slightly slower than direct
 // RAM access but much faster than having to move around chunks of bank memory.
 // ------------------------------------------------------------------------------
-inline __attribute__((always_inline)) byte OpZ80(word A)
+inline __attribute__((always_inline)) byte OpZ80(u32 A)
 {
     return MemoryMapR[(A)>>14][A];
 }
@@ -90,7 +90,6 @@ inline __attribute__((always_inline)) void WrZ80(word A, byte value)
 #define S(Fl)        CPU.AF.B.l|=Fl
 #define R(Fl)        CPU.AF.B.l&=~(Fl)
 #define FLAGS(Rg,Fl) CPU.AF.B.l=Fl|ZSTable[Rg]
-#define INCR(N)      CPU.R++       // Faster to just increment this odd 7-bit RAM Refresh counter here and mask off and OR the high bit back in when asked for in CodesED.h
 
 #define M_RLC(Rg)      \
   CPU.AF.B.l=Rg>>7;Rg=(Rg<<1)|CPU.AF.B.l;CPU.AF.B.l|=PZSTable[Rg]
@@ -386,7 +385,7 @@ void ResetZ80(Z80 *R)
 /** IntZ80() *************************************************/
 /** This function will generate interrupt of given vector.  **/
 /*************************************************************/
-void IntZ80(Z80 *R,word Vector)
+ITCM_CODE void IntZ80(Z80 *R,word Vector)
 {
     /* If HALTed, take CPU off HALT instruction */
     if(CPU.IFF&IFF_HALT) { CPU.PC.W++;CPU.IFF&=~IFF_HALT; }
@@ -463,9 +462,6 @@ static void CodesCB(void)
   I=OpZ80(CPU.PC.W++);
   CPU.TStates += CyclesCB[I];
 
-  /* R register incremented on each M1 cycle */
-  INCR(1);
-
   switch(I)
   {
 #include "CodesCB.h"
@@ -523,9 +519,6 @@ static void CodesED(void)
   I=OpZ80(CPU.PC.W++);
   CPU.TStates += CyclesED[I];
 
-  /* R register incremented on each M1 cycle */
-  INCR(1);
-
   switch(I)
   {
 #include "CodesED.h"
@@ -547,9 +540,6 @@ static void CodesDD(void)
   /* Read opcode and count cycles */
   I=OpZ80(CPU.PC.W++);
   CPU.TStates += CyclesXX[I];
-
-  /* R register incremented on each M1 cycle */
-  INCR(1);
 
   switch(I)
   {
@@ -574,9 +564,6 @@ static void CodesFD(void)
   /* Read opcode and count cycles */
   I=OpZ80(CPU.PC.W++);
   CPU.TStates += CyclesXX[I];
-
-  /* R register incremented on each M1 cycle */
-  INCR(1);
 
   switch(I)
   {
@@ -608,9 +595,6 @@ void ExecOneInstruction(void)
   I=OpZ80(CPU.PC.W++);
   CPU.TStates += Cycles[I];
 
-  /* R register incremented on each M1 cycle */
-  INCR(1);
-
   /* Interpret opcode */
   switch(I)
   {
@@ -626,7 +610,7 @@ void ExecOneInstruction(void)
 // The Enable Interrupt is delayed 1 M1 instruction. The Amstrad CPC Gate
 // Array will hold onto the interrupt indefinitely so we can fire it here...
 // ------------------------------------------------------------------------
-void EI_Enable(void)
+ITCM_CODE void EI_Enable(void)
 {
    ExecOneInstruction();
    CPU.IFF=(CPU.IFF&~IFF_EI)|IFF_1;
@@ -651,9 +635,6 @@ ITCM_CODE void ExecZ80(u32 RunToCycles)
   {
       I=OpZ80(CPU.PC.W++);
       CPU.TStates += Cycles[I];
-
-      /* R register incremented on each M1 cycle */
-      INCR(1);
 
       /* Interpret opcode */
       switch(I)
