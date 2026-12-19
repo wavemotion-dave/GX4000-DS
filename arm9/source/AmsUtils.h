@@ -124,6 +124,8 @@ extern int ucGameChoice;
 extern u8 plus_asic_unlocked;
 extern u8 plus_register_page;
 
+extern u8 CPC_palette[32 * 3];
+
 extern void LoadConfig(void);
 extern void LoadFavorites(void);
 extern u8   showMessage(char *szCh1, char *szCh2);

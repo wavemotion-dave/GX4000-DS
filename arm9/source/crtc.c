@@ -44,36 +44,39 @@
 //R16   Light Pen Address (High)                    0      Hold the MSB of the cursor position when the lightpen was ON
 //R17   Light Pen Address (Low)                     0      Hold the LSB of the cursor position when the lightpen was ON
 
-u32 HCC      __attribute__((section(".dtcm"))) = 0;                // Horizontal Character Counter
-u32 HSC      __attribute__((section(".dtcm"))) = 0;                // Horizontal Sync Counter
-u32 VCC      __attribute__((section(".dtcm"))) = 0;                // Vertical Character Counter
-u32 VSC      __attribute__((section(".dtcm"))) = 0;                // Vertical Sync Counter
-u32 VLC      __attribute__((section(".dtcm"))) = 0;                // Vertical Line Counter
-u32 R52      __attribute__((section(".dtcm"))) = 0;                // Raster flip-flop counter for interrupt generation every 52 scanlines
-u32 VTAC     __attribute__((section(".dtcm"))) = 0;                // Vertical Total Adjust Counter (we count down instead of up)
-u8  DISPEN   __attribute__((section(".dtcm"))) = 0;                // Set to 1 when display is visible and drawing
+// -----------------------------------------------------------------------
+// CRTC counters, address state, and display timing shared with the renderer.
+// -----------------------------------------------------------------------
+u32 HCC      __attribute__((section(".dtcm"))) = 0;                     // Horizontal Character Counter
+u32 HSC      __attribute__((section(".dtcm"))) = 0;                     // Horizontal Sync Counter
+u32 VCC      __attribute__((section(".dtcm"))) = 0;                     // Vertical Character Counter
+u32 VSC      __attribute__((section(".dtcm"))) = 0;                     // Vertical Sync Counter
+u32 VLC      __attribute__((section(".dtcm"))) = 0;                     // Vertical Line Counter
+u32 R52      __attribute__((section(".dtcm"))) = 0;                     // Raster flip-flop counter for interrupt generation every 52 scanlines
+u32 VTAC     __attribute__((section(".dtcm"))) = 0;                     // Vertical Total Adjust Counter (we count down instead of up)
+u8  DISPEN   __attribute__((section(".dtcm"))) = 0;                     // Set to 1 when display is visible and drawing
 
-int current_ds_line      __attribute__((section(".dtcm"))) = 0;    // Used to track where we are drawing on the DS/DSi LCD
-u32 vsync_plus_two       __attribute__((section(".dtcm"))) = 0;    // Generate interrupt 2 raster lines after VSync
-u32 r12_screen_offset    __attribute__((section(".dtcm"))) = 0;    // Latched R12/R13 at VSync
-u8  vsync_off_count      __attribute__((section(".dtcm"))) = 0;    // Set to 16 when VSYNC occurs to count down to turning it off
-u8  *cpc_ScreenPage      __attribute__((section(".dtcm"))) = 0;    // Screen Memory address to pull video pixel data
-u16 escapeClause         __attribute__((section(".dtcm"))) = 0;    // To ensure we never let the DS get stuck
-u32 raster_counter       __attribute__((section(".dtcm"))) = 0;    // This is where we are in the CPC graphics memory
+int current_ds_line      __attribute__((section(".dtcm"))) = 0;         // Used to track where we are drawing on the DS/DSi LCD
+u32 vsync_plus_two       __attribute__((section(".dtcm"))) = 0;         // Generate interrupt 2 raster lines after VSync
+u32 r12_screen_offset    __attribute__((section(".dtcm"))) = 0;         // Latched R12/R13 at VSync
+u8  vsync_off_count      __attribute__((section(".dtcm"))) = 0;         // Set to 16 when VSYNC occurs to count down to turning it off
+u8  *cpc_ScreenPage      __attribute__((section(".dtcm"))) = 0;         // Screen Memory address to pull video pixel data
+u16 escapeClause         __attribute__((section(".dtcm"))) = 0;         // To ensure we never let the DS get stuck
+u32 raster_counter       __attribute__((section(".dtcm"))) = 0;         // This is where we are in the CPC graphics memory
 
-int R52_INT_ON_VSYNC[]   __attribute__((section(".dtcm"))) = {28, 20}; // To allow a bit of unofficial wiggle room for imperfect emulation
-u8 vSyncSeen             __attribute__((section(".dtcm"))) = 0;    // Set to '1' when we've seen a CRTC VSYNC
-u8 display_disable_in    __attribute__((section(".dtcm"))) = 0;    // Number of scanlines before we disable the output
-u8 b32K_Mode             __attribute__((section(".dtcm"))) = 0;    // Set to '1' if we are in 32K CRTC mode (wrap into next block of RAM)
+int R52_INT_ON_VSYNC[]   __attribute__((section(".dtcm"))) = {28, 20};  // To allow a bit of unofficial wiggle room for imperfect emulation
+u8 vSyncSeen             __attribute__((section(".dtcm"))) = 0;         // Set to '1' when we've seen a CRTC VSYNC
+u8 display_disable_in    __attribute__((section(".dtcm"))) = 0;         // Number of scanlines before we disable the output
+u8 b32K_Mode             __attribute__((section(".dtcm"))) = 0;         // Set to '1' if we are in 32K CRTC mode (wrap into next block of RAM)
 
-u8 plus_vscroll_latched  __attribute__((section(".dtcm"))) = 0;
-u8 plus_sscr_latched     __attribute__((section(".dtcm"))) = 0;
+u8 plus_vscroll_latched  __attribute__((section(".dtcm"))) = 0;         // Latched vertical scroll value for the current CRTC character row
+u8 plus_sscr_latched     __attribute__((section(".dtcm"))) = 0;         // Latched screen scroll register value for the current CRTC character row
 
-u8  plus_row_advanced   __attribute__((section(".dtcm"))) = 0;   // ma_row currently includes the +1 char row 'carry' for the tail of this CRTC char row
-u8  plus_row_locked     __attribute__((section(".dtcm"))) = 0;   // a split replaced ma_row while carried: it cannot be rolled back this row
-u32 plus_row_step       __attribute__((section(".dtcm"))) = 0;   // the amount the carry added (so it can be taken off again)
+u8  plus_row_advanced   __attribute__((section(".dtcm"))) = 0;          // ma_row currently includes the +1 char row 'carry' for the tail of this CRTC char row
+u8  plus_row_locked     __attribute__((section(".dtcm"))) = 0;          // a split replaced ma_row while carried: it cannot be rolled back this row
+u32 plus_row_step       __attribute__((section(".dtcm"))) = 0;          // the amount the carry added (so it can be taken off again)
 
-u8 inks_stale_modes     __attribute__((section(".dtcm"))) = 0x0F;// bit per RMR mode whose pre-inked table is out of date
+u8 inks_stale_modes     __attribute__((section(".dtcm"))) = 0x0F;       // bit per RMR mode whose pre-inked table is out of date
 
 static void crtc_plus_init_scroll_tables(void);
 
@@ -105,11 +108,18 @@ u16 mode1_scale          __attribute__((section(".dtcm"))) = 0;    // For the Mo
 u8  mode2_offset         __attribute__((section(".dtcm"))) = 0;    // For the Mode 2 PAN/SCAN handling - offset position (horizontal)
 u16 mode2_scale          __attribute__((section(".dtcm"))) = 0;    // For the Mode 2 PAN/SCAN handling - scale (horizontal)
 
+// -----------------------------------------------------------------------
+// Report whether the active CRTC uses CPC Plus video addressing. In our
+// case this is basically if we are using the 'NORMAL' CRTC driver...
+// -----------------------------------------------------------------------
 static inline u8 crtc_uses_plus_addressing(void)
 {
     return (myConfig.crtcDriver == CRTC_DRV_NORMAL);
 }
 
+// -----------------------------------------------------------------------
+// Translate a CRTC video address through CPC Plus video memory mapping.
+// -----------------------------------------------------------------------
 static inline void crtc_map_plus_video_address(u8 **page, u32 *offset, u32 ma_address)
 {
     u32 raster_base = (u32)(*page - cpc_ScreenPage) & 0x3800;
@@ -117,70 +127,6 @@ static inline void crtc_map_plus_video_address(u8 **page, u32 *offset, u32 ma_ad
     u32 address = mapped & 0xFFFF;
     *page = RAM_Memory + (address & 0xF800);
     *offset = address & 0x07FF;
-}
-
-void crtc_reset(void)
-{
-    HCC = 0;
-    HSC = 0;
-    VCC = 0;
-    VSC = 0;
-    VLC = 0;
-    R52 = 0;
-    VTAC = 0;
-    DISPEN = 0;
-    b32K_Mode = 0;
-
-    mode1_offset = 0;
-    mode1_scale = 0;
-
-    mode2_offset = 22;
-    mode2_scale = 0;
-
-    current_ds_line = 0;
-    vsync_plus_two = 0;
-    r12_screen_offset = 0;
-    vsync_off_count = 0;
-    escapeClause = 350;
-    vSyncSeen = 0;
-
-    ma_row = 0;
-    prev_r1_step = 80;
-    lines_since_flyback = MIN_LINES_PER_TV_FRAME;
-    crtc_frames = 0;
-    rupture_hold = 0;
-    flip_pending = 0;
-    displayed_lines = 0;
-    overscan_hold = 0;
-    tall_screen = 0;
-    adjust_just_started = early_top = early_hold = 0;
-    screen_start = 0;
-    r0_trick_hold = 0;
-
-    CRTC[0]  = 63;
-    CRTC[1]  = 40;
-    CRTC[2]  = 46;
-    CRTC[3]  = 0x8E;
-    CRTC[4]  = 38;
-    CRTC[5]  = 0;
-    CRTC[6]  = 25;
-    CRTC[7]  = 30;
-    CRTC[8]  = 0;
-    CRTC[9]  = 7;
-    CRTC[10] = 0;
-    CRTC[11] = 0;
-    CRTC[12] = 0x20;
-    CRTC[13] = 0x00;
-    CRTC[14] = 0;
-    CRTC[15] = 0;
-    CRTC[16] = 0;
-    CRTC[17] = 0;
-    CRTC[31] = 0; // CRTC v0
-
-    crtc_plus_init_scroll_tables();
-
-    // Clear the screen
-    memset((u8*)(0x06000000), 0x00, 0x20000);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -202,6 +148,9 @@ void crtc_reset(void)
 // PRI line suppresses the 52-line interrupt.
 #define PLUS_R52_RUNS_WITH_PRI   0
 
+// -----------------------------------------------------------------------
+// Advance the Gate Array R52 interrupt counter and test its interrupt conditions.
+// -----------------------------------------------------------------------
 ITCM_CODE void crtc_r52_int(void)
 {
 #if !PLUS_R52_RUNS_WITH_PRI
@@ -214,6 +163,9 @@ ITCM_CODE void crtc_r52_int(void)
 // The CRTC raised VSYNC. The PPI bit and the Gate Array interrupt always happen, but
 // the 'monitor' only flies back if a sensible time has passed since the last one.
 // ------------------------------------------------------------------------------------
+// -----------------------------------------------------------------------
+// Begin a CRTC vertical-sync interval and update frame positioning.
+// -----------------------------------------------------------------------
 static __attribute__((noinline)) void crtc_start_vsync(void)
 {
     portB |= 0x01;        // Set VSYNC
@@ -258,6 +210,9 @@ static __attribute__((noinline)) void crtc_start_vsync(void)
 // 1     0      8000 - BFFF         1    0       16KB
 // 1     1      C000 - FFFF         1    1       32KB
 // ------------------------------------------------------------------------------------
+// -----------------------------------------------------------------------
+// Prepare CRTC and display state for the next frame.
+// -----------------------------------------------------------------------
 void crtc_new_frame_coming_up(void)
 {
     DISPEN = 1;     // Next 'frame' (or at least chunk of new screen) coming up... Display On
@@ -299,6 +254,9 @@ void crtc_new_frame_coming_up(void)
 // ------------------------------------------------------------------------------------
 // ADVANCED driver: one character row has finished. Move C4 on and do the compares.
 // ------------------------------------------------------------------------------------
+// -----------------------------------------------------------------------
+// Advance the CRTC to the next character row.
+// -----------------------------------------------------------------------
 static ITCM_CODE __attribute__((noinline)) void crtc_next_char_row(void)
 {
     if (!VTAC) // If we are in the 'extra counting' of an adjustment, we no longer increment VCC
@@ -364,6 +322,9 @@ static u8 crtc_plus_decode1[256] __attribute__((section(".dtcm")));
 static u8 crtc_plus_encode1[256] __attribute__((section(".dtcm")));
 static u8 crtc_plus_tables_ready __attribute__((section(".dtcm"))) = 0;
 
+// -----------------------------------------------------------------------
+// Initialize lookup tables used by CPC Plus horizontal scrolling.
+// -----------------------------------------------------------------------
 static void crtc_plus_init_scroll_tables(void)
 {
     if (crtc_plus_tables_ready) return;
@@ -391,12 +352,14 @@ static void crtc_plus_init_scroll_tables(void)
     crtc_plus_tables_ready = 1;
 }
 
+// -----------------------------------------------------------------------
+// Fetch one byte using the CPC Plus soft-scroll rules.
+// -----------------------------------------------------------------------
 static inline u8 crtc_plus_scroll_byte(const u8 *line, u32 offset, u8 mode, u8 sscr)
 {
     u32 idx = offset & 0x07FFu;
     u32 m = mode;
     u32 shift_pixels = (m == 0u) ? (u32)(sscr >> 2) : ((m == 1u) ? (u32)(sscr >> 1) : (u32)sscr);
-
     if (shift_pixels == 0u)
     {
         return line[idx];
@@ -450,11 +413,13 @@ static inline u8 crtc_plus_scroll_byte(const u8 *line, u32 offset, u8 mode, u8 s
     }
 }
 
+// -----------------------------------------------------------------------
+// Fetch the first output pair for a CPC Plus scrolled scanline.
+// -----------------------------------------------------------------------
 static inline u16 crtc_plus_scroll_pair0(const u8 *line, u32 offset, u8 sscr)
 {
     u32 idx = offset & 0x07FFu;
     u32 shift_pixels = (u32)(sscr >> 2);
-
     if (shift_pixels > 2u)
     {
         u32 b0 = crtc_plus_scroll_byte(line, idx, 0, sscr);
@@ -464,31 +429,28 @@ static inline u16 crtc_plus_scroll_pair0(const u8 *line, u32 offset, u8 sscr)
 
     u32 curr = line[idx];
     u32 next = line[(idx + 1u) & 0x07FFu];
-
     if (shift_pixels == 0u)
         return (u16)(curr | (next << 8));
 
     u32 prev = line[(idx - 1u) & 0x07FFu];
-
     u32 shift = shift_pixels << 2;
     u32 inv_shift = 8u - shift;
-
     u32 d0 = crtc_plus_decode0[prev];
     u32 d1 = crtc_plus_decode0[curr];
     u32 d2 = crtc_plus_decode0[next];
-
     u32 out0 = crtc_plus_encode0[((d0 << inv_shift) | (d1 >> shift)) & 0xFFu];
     u32 out1 = crtc_plus_encode0[((d1 << inv_shift) | (d2 >> shift)) & 0xFFu];
-
     return (u16)(out0 | (out1 << 8));
 }
 
+// -----------------------------------------------------------------------
+// Fetch and compose the next output pair for a CPC Plus scrolled scanline.
+// -----------------------------------------------------------------------
 static inline void crtc_plus_scroll_pair1(const u8 *line, u32 offset, u8 sscr, u8 *out0, u8 *out1)
 {
     u32 idx = offset & 0x07FFu;
     u32 shift_pixels = (u32)(sscr >> 1);
     u32 pixels_per_byte = 4u;
-
     if (shift_pixels > pixels_per_byte)
     {
         *out0 = crtc_plus_scroll_byte(line, idx, 1, sscr);
@@ -498,7 +460,6 @@ static inline void crtc_plus_scroll_pair1(const u8 *line, u32 offset, u8 sscr, u
 
     u32 curr = line[idx];
     u32 next = line[(idx + 1u) & 0x07FFu];
-
     if (shift_pixels == 0u)
     {
         *out0 = (u8)curr;
@@ -507,7 +468,6 @@ static inline void crtc_plus_scroll_pair1(const u8 *line, u32 offset, u8 sscr, u
     }
 
     u32 prev = line[(idx - 1u) & 0x07FFu];
-
     u32 shift = shift_pixels << 1;
     u32 inv_shift = 8u - shift;
     u32 d0 = crtc_plus_decode1[prev];
@@ -518,6 +478,9 @@ static inline void crtc_plus_scroll_pair1(const u8 *line, u32 offset, u8 sscr, u
 }
 
 // file scope, NOT ITCM_CODE (rare path)
+// -----------------------------------------------------------------------
+// Resolve the next CPC Plus video-memory page for the requested address.
+// -----------------------------------------------------------------------
 static __attribute__((noinline)) u8 *plus_next_page(u32 ma_x, u32 raster_base)
 {
     return RAM_Memory + ((((ma_x & 0x6000) << 1) | raster_base) & 0xF800);
@@ -540,6 +503,9 @@ static __attribute__((noinline)) u8 *plus_next_page(u32 ma_x, u32 raster_base)
 // ------------------------------------------------------------------------------------
 static u8 plus_split_vscroll __attribute__((section(".dtcm"))) = 0; // vertical scroll in force for the line just rendered
 
+// -----------------------------------------------------------------------
+// Apply the CPC Plus split-screen address and vertical-scroll state.
+// -----------------------------------------------------------------------
 static ITCM_CODE __attribute__((noinline)) void crtc_plus_split_apply(void)
 {
     u16 split_address;
@@ -556,27 +522,29 @@ static ITCM_CODE __attribute__((noinline)) void crtc_plus_split_apply(void)
     }
 }
 
+// -----------------------------------------------------------------------
+// Apply any split-screen update that takes effect later in the scanline.
+// -----------------------------------------------------------------------
 ITCM_CODE void crtc_plus_split_late(void)
 {
     if (crtc_uses_plus_addressing() && amstrad_asic_split_heavy()) crtc_plus_split_apply();
 }
 
+// -----------------------------------------------------------------------
+// Render the current CRTC scanline into the DS framebuffer.
+// -----------------------------------------------------------------------
 ITCM_CODE u8 crtc_render_screen_line(void)
 {
     u8 vSyncDS = 0;             // To inform caller if we are at DS VSync
     u32 *vidBufDS;              // This is where we draw to on the DS LCD
     u8  local_uses_plus_addressing = crtc_uses_plus_addressing();
-
     u8 live_vscroll = amstrad_asic_vscroll();
-
     u8 plus_vertical_scroll = live_vscroll ? plus_vscroll_latched : 0;
-
     // SSCR horizontal delay may be changed during the frame (for split-screen
     // effects), so sample it for each rendered scanline. Keep vertical scroll
     // frame-latched as before.
     u8 plus_sscr_line = amstrad_asic_sscr();
     u8 plus_horizontal_scroll = plus_sscr_line & 0x0F;
-
     adjust_just_started = 0;
     raster_counter++;
     if (lines_since_flyback < 0xFFFF) lines_since_flyback++;
@@ -706,7 +674,6 @@ ITCM_CODE u8 crtc_render_screen_line(void)
 
     u32 border_color_local = border_color;
     u8  b32K_Mode_local = b32K_Mode;
-
     if (local_uses_plus_addressing)
     {
         // Scrolled raster E = VLC + SSCR. Once E runs past the end of a char (E > R9) this scanline shows the
@@ -732,7 +699,6 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     }
 
     u8 *spriteLine = (u8 *)vidBufDS;
-
     if ((current_ds_line & 0xFFFFFF00) == 0)
     {
         if (display_frame)
@@ -743,7 +709,6 @@ ITCM_CODE u8 crtc_render_screen_line(void)
             {
                 u8 *pixelPtr2K;
                 u32 offset;
-
                 if (local_uses_plus_addressing)
                 {
                     pixelPtr2K = cpc_ScreenPage + (((VLC + plus_vertical_scroll) & 7) * 2048);
@@ -770,7 +735,6 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                 }
 
                 u8 mode = RMR & 0x03;
-
                 if (inks_stale_modes & (1 << mode))
                 {
                     compute_pre_inked(mode);
@@ -796,7 +760,6 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                             for (; x < CRTC[1]; x++)
                             {
                                 u16 packed = crtc_plus_scroll_pair0(pixelPtr2K + (offset & 0x4000), offset & 0x07FF, plus_horizontal_scroll);
-
                                 *vidBufDS++ = pre_inked_mode0[packed & 0xFFu];
                                 *vidBufDS++ = pre_inked_mode0[packed >> 8];
 
@@ -989,6 +952,9 @@ ITCM_CODE u8 crtc_render_screen_line(void)
 // 64us scanline holds one line of A+1 us followed by N lines of B+1 us. The N extra
 // CRTC lines move C9/C4 on (this is how it scrolls): N = (63 - A) / (B + 1).
 // ------------------------------------------------------------------------------------
+// -----------------------------------------------------------------------
+// Write a value to a CRTC register and apply its side effects.
+// -----------------------------------------------------------------------
 ITCM_CODE void crtc_write_register(u8 reg, u8 value)
 {
     if ((reg == 0) && (myConfig.crtcDriver == CRTC_DRV_NORMAL) && (CRTC[0] < 63) && (value < 63))
@@ -1024,4 +990,71 @@ ITCM_CODE void crtc_write_register(u8 reg, u8 value)
     }
 
     CRTC[reg] = value;
+}
+
+// -----------------------------------------------------------------------
+// Reset the CRTC counters, registers, and display state.
+// -----------------------------------------------------------------------
+void crtc_reset(void)
+{
+    HCC = 0;
+    HSC = 0;
+    VCC = 0;
+    VSC = 0;
+    VLC = 0;
+    R52 = 0;
+    VTAC = 0;
+    DISPEN = 0;
+    b32K_Mode = 0;
+
+    mode1_offset = 0;
+    mode1_scale = 0;
+
+    mode2_offset = 22;
+    mode2_scale = 0;
+
+    current_ds_line = 0;
+    vsync_plus_two = 0;
+    r12_screen_offset = 0;
+    vsync_off_count = 0;
+    escapeClause = 350;
+    vSyncSeen = 0;
+
+    ma_row = 0;
+    prev_r1_step = 80;
+    lines_since_flyback = MIN_LINES_PER_TV_FRAME;
+    crtc_frames = 0;
+    rupture_hold = 0;
+    flip_pending = 0;
+    displayed_lines = 0;
+    overscan_hold = 0;
+    tall_screen = 0;
+    adjust_just_started = early_top = early_hold = 0;
+    screen_start = 0;
+    r0_trick_hold = 0;
+
+    CRTC[0]  = 63;
+    CRTC[1]  = 40;
+    CRTC[2]  = 46;
+    CRTC[3]  = 0x8E;
+    CRTC[4]  = 38;
+    CRTC[5]  = 0;
+    CRTC[6]  = 25;
+    CRTC[7]  = 30;
+    CRTC[8]  = 0;
+    CRTC[9]  = 7;
+    CRTC[10] = 0;
+    CRTC[11] = 0;
+    CRTC[12] = 0x20;
+    CRTC[13] = 0x00;
+    CRTC[14] = 0;
+    CRTC[15] = 0;
+    CRTC[16] = 0;
+    CRTC[17] = 0;
+    CRTC[31] = 0; // CRTC v0
+
+    crtc_plus_init_scroll_tables();
+
+    // Clear the screen
+    memset((u8*)(0x06000000), 0x00, 0x20000);
 }

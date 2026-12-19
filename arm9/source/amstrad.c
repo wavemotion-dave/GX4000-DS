@@ -23,28 +23,32 @@
 #include "AmsUtils.h"
 #include "printf.h"
 
-u8  portA               __attribute__((section(".dtcm"))) = 0x00;
-u8  portB               __attribute__((section(".dtcm"))) = 0xFF;
-u8  portC               __attribute__((section(".dtcm"))) = 0x00;
-u8  portDIR             __attribute__((section(".dtcm"))) = 0x00;
+// -----------------------------------------------------------------------
+// PPI port latches and Gate Array state shared with the CPU and CRTC.
+// -----------------------------------------------------------------------
+u8  portA               __attribute__((section(".dtcm"))) = 0x00; // PPI port A output latch (keyboard columns / control signals)
+u8  portB               __attribute__((section(".dtcm"))) = 0xFF; // PPI port B input latch (keyboard rows / printer status)
+u8  portC               __attribute__((section(".dtcm"))) = 0x00; // PPI port C output latch (control and status signals)
+u8  portDIR             __attribute__((section(".dtcm"))) = 0x00; // PPI port direction configuration
 
-u32 scanline_count      __attribute__((section(".dtcm"))) = 1;
+u32 scanline_count      __attribute__((section(".dtcm"))) = 1;    // Current scanline count used for video timing
 
-u8 MMR                  __attribute__((section(".dtcm"))) = 0x00;
-u8 RMR                  __attribute__((section(".dtcm"))) = 0x00;
-u8 PENR                 __attribute__((section(".dtcm"))) = 0x00;
-u8 UROM                 __attribute__((section(".dtcm"))) = 0x00;
+u8 MMR                  __attribute__((section(".dtcm"))) = 0x00; // Memory Management Register (RAM configuration)
+u8 RMR                  __attribute__((section(".dtcm"))) = 0x00; // ROM Mapping Register (lower/upper ROM selection)
+u8 PENR                 __attribute__((section(".dtcm"))) = 0x00; // Gate Array pen selection register
+u8 UROM                 __attribute__((section(".dtcm"))) = 0x00; // Currently selected upper ROM
 
-u8 INK[17]              __attribute__((section(".dtcm"))) = {0};
-u32 border_color        __attribute__((section(".dtcm"))) = 0;
-u8 CRTC[0x20]           __attribute__((section(".dtcm"))) = {0};
-u8 CRT_Idx              __attribute__((section(".dtcm"))) = 0;
-u8 inks_changed         __attribute__((section(".dtcm"))) = 0;
-u16 refresh_tstates     __attribute__((section(".dtcm"))) = 0;
-u8 ink_map[256]         __attribute__((section(".dtcm"))) = {0};
-u8 max_offset_y         __attribute__((section(".dtcm"))) = 0;
+u8 INK[17]              __attribute__((section(".dtcm"))) = {0};  // Gate Array ink registers (16 pens plus border)
+u32 border_color        __attribute__((section(".dtcm"))) = 0;    // Cached RGB color of the current border ink
+u8 CRTC[0x20]           __attribute__((section(".dtcm"))) = {0};  // CRTC register values
+u8 CRT_Idx              __attribute__((section(".dtcm"))) = 0;    // Currently selected CRTC register index
+u8 inks_changed         __attribute__((section(".dtcm"))) = 0;    // Set when ink registers have changed and need updating
+u16 refresh_tstates     __attribute__((section(".dtcm"))) = 0;    // T-states accumulated between video refresh updates
+u8 ink_map[256]         __attribute__((section(".dtcm"))) = {0};  // Lookup table mapping Gate Array ink values to display colors
+u8 max_offset_y         __attribute__((section(".dtcm"))) = 0;    // Maximum vertical screen offset for the current display mode
 
-u8 *CartBankPtr[32] = {0}; // The 32 banks of 16K ROM cart chunks
+// Cartridge bank pointers and pre-expanded pixel lookup tables.
+u8 *CartBankPtr[32] __attribute__((section(".dtcm"))) = {0}; // The 32 banks of 16K ROM cart chunks extracted from the .CPR file
 
 u32  pre_inked_mode0[256] __attribute__((section(".dtcm"))) = {0};
 u32  pre_inked_mode1[256] __attribute__((section(".dtcm"))) = {0};
@@ -61,51 +65,55 @@ u8 CRTC_MASKS[0x20] __attribute__((section(".dtcm"))) = {0xFF, 0xFF, 0xFF, 0xFF,
                                                          0x00, 0x00, 0x00, 0x00,
                                                          0x00, 0x00, 0x00, 0x00};
 
-s16 CPU_ADJUST[] __attribute__((section(".dtcm"))) = {0, 1, 2, 0, -2, -1, 0}; // Extra 0 here for old configs...
-
 // Extra T-states (past the mid-scanline point where the CRTC is stepped) that a raised
 // interrupt is held before the Z80 sees it. 0 = hand it over immediately (the original
 // timing). The ASIC acts on the leading edge of HSYNC which is roughly 56 T-states later
 // at the usual R2=46, so a value up to ~56 is the 'hardware-like' direction. Range 0-127.
-u8 plus_irq_latency                 __attribute__((section(".dtcm"))) = 0;
-static u8 plus_irq_pending          __attribute__((section(".dtcm"))) = 0;      // Bitmask of ASIC_SRC_xxx waiting for the Z80
+// -----------------------------------------------------------------------
+// CPC Plus ASIC state: unlock, palette, sprites, raster, split-screen and DMA.
+// -----------------------------------------------------------------------
+u8 plus_irq_latency                 __attribute__((section(".dtcm"))) = 0;      // Number of scanlines of latency before an ASIC interrupt is asserted
+static u8 plus_irq_pending          __attribute__((section(".dtcm"))) = 0;      // Bitmask of ASIC_SRC_xxx interrupts waiting for the Z80
 
-static u8 plus_asic_ram[0x4000];
+static u8 plus_asic_ram[0x4000];                                                // 16K of internal ASIC RAM
+u8 plus_asic_unlocked               __attribute__((section(".dtcm"))) = 0;      // Set when the ASIC unlock sequence has completed
+u8 plus_register_page               __attribute__((section(".dtcm"))) = 0;      // Currently selected ASIC register page
+static u8 plus_unlock_pos           __attribute__((section(".dtcm"))) = 0;      // Position within the ASIC unlock sequence
+static u8 plus_cart_bank            __attribute__((section(".dtcm"))) = 0;      // Currently selected cartridge ROM bank
+static u8 plus_lower_rom_segment    __attribute__((section(".dtcm"))) = 0;      // Currently selected lower ROM segment
 
-u8 plus_asic_unlocked               __attribute__((section(".dtcm"))) = 0;
-u8 plus_register_page               __attribute__((section(".dtcm"))) = 0;
-static u8 plus_unlock_pos           __attribute__((section(".dtcm"))) = 0;
-static u8 plus_cart_bank            __attribute__((section(".dtcm"))) = 0;
-static u8 plus_lower_rom_segment    __attribute__((section(".dtcm"))) = 0;
-static s16 plus_sprite_x[16]        __attribute__((section(".dtcm")));
-static s16 plus_sprite_y[16]        __attribute__((section(".dtcm")));
-static u8 plus_sprite_mag_x[16]     __attribute__((section(".dtcm")));
-static u8 plus_sprite_mag_y[16]     __attribute__((section(".dtcm")));
-static u16 plus_sprite_active       __attribute__((section(".dtcm"))) = 0;
-static u8 plus_palette_index[32]    __attribute__((section(".dtcm")));
-static u8 plus_raster_line          __attribute__((section(".dtcm"))) = 0;
-static u16 plus_raster_vpos         __attribute__((section(".dtcm"))) = 0;
-static u8 plus_split_line           __attribute__((section(".dtcm"))) = 0;
-static u16 plus_split_address       __attribute__((section(".dtcm"))) = 0;
+static s16 plus_sprite_x[16]        __attribute__((section(".dtcm")));          // X coordinates for the 16 ASIC hardware sprites
+static s16 plus_sprite_y[16]        __attribute__((section(".dtcm")));          // Y coordinates for the 16 ASIC hardware sprites
+static u8 plus_sprite_mag_x[16]     __attribute__((section(".dtcm")));          // Horizontal magnification settings for each sprite
+static u8 plus_sprite_mag_y[16]     __attribute__((section(".dtcm")));          // Vertical magnification settings for each sprite
+static u16 plus_sprite_active       __attribute__((section(".dtcm"))) = 0;      // Bitmask identifying currently active ASIC sprites
+static u8 plus_palette_index[32]    __attribute__((section(".dtcm")));          // Palette index lookup for the 32 ASIC palette entries
+static u8 plus_raster_line          __attribute__((section(".dtcm"))) = 0;      // Current ASIC raster interrupt line
+static u16 plus_raster_vpos         __attribute__((section(".dtcm"))) = 0;      // Configured vertical position for the raster interrupt
+static u8 plus_split_line           __attribute__((section(".dtcm"))) = 0;      // Scanline at which the ASIC screen split occurs
+static u16 plus_split_address       __attribute__((section(".dtcm"))) = 0;      // Screen memory address used after the ASIC screen split
 
 // Sonic GX title screen: the game rewrites SPLT/SSA/SSCR for every character row, right around the middle of
 // the first scanline of the row (after the line SPLT names has already been drawn). Such a screen is detected
 // by the number of SPLT writes per CRTC frame and handled by the 'heavy' split rule below. Everything else
 // keeps the original split behavior.
-static u8  plus_split_writes        __attribute__((section(".dtcm"))) = 0;      // SPLT writes this frame
-static u8  plus_split_writes_last   __attribute__((section(".dtcm"))) = 0;      // SPLT writes last frame
-static u16 plus_split_wr_eval       __attribute__((section(".dtcm"))) = 0xFFFF; // first end-of-line check that sees the last SPLT write
-static u16 plus_split_last_eval     __attribute__((section(".dtcm"))) = 0xFFFF; // line index of the most recent split check
-static u8 plus_sscr                 __attribute__((section(".dtcm"))) = 0;
-static u16 plus_dma_address[3]      __attribute__((section(".dtcm")));
-static u16 plus_dma_repeat[3]       __attribute__((section(".dtcm")));
-static u16 plus_dma_loop_count[3]   __attribute__((section(".dtcm")));
-static u16 plus_dma_pause[3]        __attribute__((section(".dtcm")));
-static u8 plus_dma_prescaler[3]     __attribute__((section(".dtcm")));
+static u8  plus_split_writes        __attribute__((section(".dtcm"))) = 0;      // Number of SPLT register writes made this frame
+static u8  plus_split_writes_last   __attribute__((section(".dtcm"))) = 0;      // Number of SPLT register writes made during the previous frame
+static u16 plus_split_wr_eval       __attribute__((section(".dtcm"))) = 0xFFFF; // First end-of-line check that detects the most recent SPLT write
+static u16 plus_split_last_eval     __attribute__((section(".dtcm"))) = 0xFFFF; // Line index of the most recently evaluated screen split
+static u8  plus_sscr                __attribute__((section(".dtcm"))) = 0;      // Current ASIC screen scroll register value
+static u16 plus_dma_address[3]      __attribute__((section(".dtcm")));          // Current source memory address for each of the three DMA channels
+static u16 plus_dma_repeat[3]       __attribute__((section(".dtcm")));          // Repeat/reload settings for each DMA channel
+static u16 plus_dma_loop_count[3]   __attribute__((section(".dtcm")));          // Remaining loop count for each DMA channel
+static u16 plus_dma_pause[3]        __attribute__((section(".dtcm")));          // Pause interval between DMA operations for each channel
+static u8  plus_dma_prescaler[3]    __attribute__((section(".dtcm")));          // Clock prescaler setting for each DMA channel
 
 static const u8 plus_unlock_sequence[14] =
     {0xFF, 0x77, 0xB3, 0x51, 0xA8, 0xD4, 0x62, 0x39, 0x9C, 0x46, 0x2B, 0x15, 0x8A, 0xCD};
 
+// -----------------------------------------------------------------------
+// Convert one ASIC RGB palette entry to the DS palette index.
+// -----------------------------------------------------------------------
 static u8 plus_color_index(u8 color)
 {
     u8 *palette = &plus_asic_ram[0x2400 + color * 2];
@@ -115,8 +123,9 @@ static u8 plus_color_index(u8 color)
     return (red << 5) | (green << 2) | blue;
 }
 
-extern u8 CPC_palette[32 * 3];
-
+// -----------------------------------------------------------------------
+// Convert an 8-bit legacy palette component to an ASIC component level.
+// -----------------------------------------------------------------------
 static u8 plus_legacy_color_level(u8 value)
 {
     if (value == 0) return 0;
@@ -124,14 +133,15 @@ static u8 plus_legacy_color_level(u8 value)
     return 15;
 }
 
+// -----------------------------------------------------------------------
+// Copy a legacy Gate Array color into the corresponding ASIC palette entry.
+// -----------------------------------------------------------------------
 static void plus_update_legacy_palette(u8 pen, u8 color)
 {
     u8 *rgb = &CPC_palette[color * 3];
-
     u8 red   = plus_legacy_color_level(rgb[0]);
     u8 green = plus_legacy_color_level(rgb[1]);
     u8 blue  = plus_legacy_color_level(rgb[2]);
-
     plus_asic_ram[0x2400 + pen * 2] = (red << 4) | blue;
     plus_asic_ram[0x2401 + pen * 2] = green;
 
@@ -139,10 +149,12 @@ static void plus_update_legacy_palette(u8 pen, u8 color)
 }
 
 
+// -----------------------------------------------------------------------
+// Rebuild the cached DS color for an ASIC palette entry.
+// -----------------------------------------------------------------------
 ITCM_CODE static void plus_update_palette(u8 color)
 {
     u8 new_color = plus_color_index(color);
-
     plus_palette_index[color] = new_color;
 
     if (color < 17)
@@ -163,6 +175,9 @@ ITCM_CODE static void plus_update_palette(u8 color)
 }
 
 static u8 plus_palette_converted = 0;
+// -----------------------------------------------------------------------
+// Convert the active palette to ASIC color mode when the ASIC is first unlocked.
+// -----------------------------------------------------------------------
 static void plus_enable_asic(void)
 {
     if (plus_palette_converted) return;     // already in ASIC palette mode
@@ -205,6 +220,9 @@ static void plus_enable_asic(void)
 }
 
 // The 14-byte key locks the ASIC; a following 0xEE unlocks it.
+// -----------------------------------------------------------------------
+// Process one byte of the ASIC lock and unlock sequence.
+// -----------------------------------------------------------------------
 static void plus_asic_lock_write(u8 value)
 {
     if (value == 0)
@@ -245,9 +263,12 @@ static void plus_asic_lock_write(u8 value)
     plus_unlock_pos = 0;
 }
 
+// -----------------------------------------------------------------------
+// Read a byte from the CPC Plus ASIC register/RAM address space.
+// -----------------------------------------------------------------------
 ITCM_CODE u8 amstrad_asic_read(u16 address)
 {
-     u16 offset = address - 0x4000;
+    u16 offset = address - 0x4000;
     u8 value = plus_asic_ram[offset];
     if (address < 0x5000)
     {
@@ -269,6 +290,9 @@ ITCM_CODE u8 amstrad_asic_read(u16 address)
     return value;
 }
 
+// -----------------------------------------------------------------------
+// Write a byte to the CPC Plus ASIC register/RAM address space.
+// -----------------------------------------------------------------------
 ITCM_CODE void amstrad_asic_write(u16 address, u8 value)
 {
     u16 offset = address - 0x4000;
@@ -396,6 +420,9 @@ ITCM_CODE void amstrad_asic_write(u16 address, u8 value)
 #define ASIC_SRC_DMA1     0x04
 #define ASIC_SRC_DMA2     0x08
 
+// -----------------------------------------------------------------------
+// Latch an ASIC interrupt source as pending.
+// -----------------------------------------------------------------------
 static void plus_irq_raise(u8 source)
 {
     plus_irq_pending |= source;
@@ -403,6 +430,9 @@ static void plus_irq_raise(u8 source)
 }
 
 // Called from IntZ80() when the Z80 accepts a maskable interrupt. Returns the vector.
+// -----------------------------------------------------------------------
+// Acknowledge an ASIC interrupt and return the selected vector.
+// -----------------------------------------------------------------------
 u16 amstrad_asic_acknowledge(u16 vector)
 {
     if (!plus_asic_unlocked || !plus_irq_pending) return vector;
@@ -421,6 +451,9 @@ u16 amstrad_asic_acknowledge(u16 vector)
 }
 
 // Hand any pending request to the Z80 if it will take it.
+// -----------------------------------------------------------------------
+// Present a pending ASIC interrupt to the Z80 when permitted.
+// -----------------------------------------------------------------------
 void amstrad_asic_deliver_irq(void)
 {
     if (plus_irq_pending && (CPU.IFF & IFF_1))
@@ -429,6 +462,9 @@ void amstrad_asic_deliver_irq(void)
     }
 }
 
+// -----------------------------------------------------------------------
+// Raise and schedule an ASIC interrupt cause.
+// -----------------------------------------------------------------------
 static void plus_asic_interrupt(u8 cause)
 {
     // The DCSR (&6C0F) raster flag follows the last interrupt cause just as before
@@ -444,6 +480,9 @@ static void plus_asic_interrupt(u8 cause)
     }
 }
 
+// -----------------------------------------------------------------------
+// Forward an interrupt cause to the Plus ASIC interrupt controller.
+// -----------------------------------------------------------------------
 void amstrad_asic_interrupt(u8 cause)
 {
     if (plus_asic_unlocked)
@@ -457,6 +496,9 @@ void amstrad_asic_interrupt(u8 cause)
     }
 }
 
+// -----------------------------------------------------------------------
+// Advance one DMA channel by one scheduled operation.
+// -----------------------------------------------------------------------
 static void plus_dma_step(u8 channel)
 {
     u8 *status = &plus_asic_ram[0x2C0F];
@@ -510,6 +552,9 @@ static void plus_dma_step(u8 channel)
     plus_dma_address[channel] = next_address;
 }
 
+// -----------------------------------------------------------------------
+// Advance the ASIC DMA channels for the current scanline.
+// -----------------------------------------------------------------------
 static void plus_dma_scanline(void)
 {
     if (!plus_asic_unlocked) return;
@@ -518,11 +563,17 @@ static void plus_dma_scanline(void)
     plus_dma_step(2);
 }
 
+// -----------------------------------------------------------------------
+// Report whether the programmable raster interrupt is active.
+// -----------------------------------------------------------------------
 u8 amstrad_asic_raster_irq_active(void)
 {
     return plus_asic_unlocked && plus_raster_line != 0;
 }
 
+// -----------------------------------------------------------------------
+// Reset the ASIC raster interrupt state.
+// -----------------------------------------------------------------------
 void amstrad_asic_reset_raster(void)
 {
     plus_raster_vpos = 0;
@@ -531,11 +582,17 @@ void amstrad_asic_reset_raster(void)
 }
 
 // Non-zero when the game reprograms the split many times per frame (per-row parallax, Sonic GX title)
+// -----------------------------------------------------------------------
+// Report whether the current frame uses heavy split-screen handling.
+// -----------------------------------------------------------------------
 u8 amstrad_asic_split_heavy(void)
 {
     return plus_split_writes_last >= 8;
 }
 
+// -----------------------------------------------------------------------
+// Check and trigger the ASIC raster and split-screen events.
+// -----------------------------------------------------------------------
 void amstrad_asic_check_raster(void)
 {
     if (!plus_asic_unlocked) return;
@@ -547,6 +604,9 @@ void amstrad_asic_check_raster(void)
     plus_raster_vpos++;
 }
 
+// -----------------------------------------------------------------------
+// Calculate the video address selected by the ASIC split registers.
+// -----------------------------------------------------------------------
 u8 amstrad_asic_split_address(u32 line, u32 raster, u16 *address)
 {
     u32 idx = ((line & 31) << 3) | (raster & 7);
@@ -568,32 +628,38 @@ u8 amstrad_asic_split_address(u32 line, u32 raster, u16 *address)
     return 1;
 }
 
+// -----------------------------------------------------------------------
+// Return the latched ASIC vertical-scroll value.
+// -----------------------------------------------------------------------
 u8 amstrad_asic_vscroll(void)
 {
     return (plus_asic_unlocked) ? ((plus_sscr >> 4) & 7) : 0;
 }
 
+// -----------------------------------------------------------------------
+// Return the latched ASIC soft-scroll control register.
+// -----------------------------------------------------------------------
 u8 amstrad_asic_sscr(void)
 {
     return (plus_asic_unlocked) ? plus_sscr : 0;
 }
 
+// -----------------------------------------------------------------------
+// Render the active CPC Plus sprites into one output scanline.
+// -----------------------------------------------------------------------
 ITCM_CODE void amstrad_render_sprites(u8 *line, int y)
 {
     if (!plus_asic_unlocked || !plus_sprite_active || y < 0 || y >= 256) return;
 
     u16 *line16 = (u16 *)line;
     int max_x = (CRTC[3] & 1) ? 508 : 512;
-
     for (int sprite = 15; sprite >= 0; sprite--)
     {
         if (!(plus_sprite_active & (1 << sprite))) continue;
 
         u8 mag_x = plus_sprite_mag_x[sprite];
         u8 mag_y = plus_sprite_mag_y[sprite];
-
         int source_y = y - plus_sprite_y[sprite];
-
         if (!mag_x || !mag_y || source_y < 0 ||
             source_y >= 16 * mag_y) continue;
 
@@ -602,23 +668,18 @@ ITCM_CODE void amstrad_render_sprites(u8 *line, int y)
         int sprite_x = plus_sprite_x[sprite];
         int left = sprite_x / 2;
         int width = 8 * mag_x;
-
         const u8 *src = &plus_asic_ram[(sprite << 8) +
                                        (source_y << 4)];
 
         const u8 *pal = &plus_palette_index[16];
-
         int x = 0;
-
         // Handle odd starting pixel.
         if (left & 1)
         {
             int dest_x = left;
-
             if (dest_x >= 0 && dest_x < max_x)
             {
                 u8 color = src[0] & 0x0F;
-
                 if (color)
                 {
                     u16 *p = &line16[dest_x >> 1];
@@ -632,11 +693,9 @@ ITCM_CODE void amstrad_render_sprites(u8 *line, int y)
 
         // Source pixel position, in half-pixel units.
         int source_pos = (sprite_x & 2) ? 2 : 0;
-
         for (; x + 1 < width; x += 2)
         {
             int dest_x = left + x - ((sprite_x / 2) & 1);
-
             if (dest_x < 0 || dest_x + 1 >= max_x)
             {
                 source_pos += 4;
@@ -645,13 +704,11 @@ ITCM_CODE void amstrad_render_sprites(u8 *line, int y)
 
             u8 c0 = src[source_pos / mag_x] & 0x0F;
             u8 c1 = src[(source_pos + 2) / mag_x] & 0x0F;
-
             source_pos += 4;
 
             if (c0 | c1)
             {
                 u16 *p = &line16[dest_x >> 1];
-
                 if (c0 && c1)
                 {
                     *p = pal[c0] | ((u16)pal[c1] << 8);
@@ -659,7 +716,6 @@ ITCM_CODE void amstrad_render_sprites(u8 *line, int y)
                 else
                 {
                     u16 value = *p;
-
                     if (c0) value = (value & 0xFF00) | pal[c0];
                     if (c1) value = (value & 0x00FF) | ((u16)pal[c1] << 8);
 
@@ -672,15 +728,12 @@ ITCM_CODE void amstrad_render_sprites(u8 *line, int y)
         if (x < width)
         {
             int dest_x = left + x - ((sprite_x / 2) & 1);
-
             if (dest_x >= 0 && dest_x < max_x)
             {
                 u8 color = src[source_pos / mag_x] & 0x0F;
-
                 if (color)
                 {
                     u16 *p = &line16[dest_x >> 1];
-
                     if (dest_x & 1)
                         *p = (*p & 0x00FF) | ((u16)pal[color] << 8);
                     else
@@ -692,6 +745,9 @@ ITCM_CODE void amstrad_render_sprites(u8 *line, int y)
 }
 
 
+// -----------------------------------------------------------------------
+// Build the cached pixel expansion table for the selected display mode.
+// -----------------------------------------------------------------------
 void compute_pre_inked(u8 mode)
 {
     if (mode == 0) // Mode 0
@@ -726,23 +782,23 @@ void compute_pre_inked(u8 mode)
             u8 pixel5 = INK[((pixel & 0x04) >> 2)];
             u8 pixel6 = INK[((pixel & 0x02) >> 1)];
             u8 pixel7 = INK[((pixel & 0x01) >> 0)];
-
             pre_inked_mode2c[pixel] = ((pixel7 | pixel6) << 24) | ((pixel5 | pixel4) << 16) | ((pixel3 | pixel2) <<  8) | ((pixel1 | pixel0) <<  0);
         }
     }
 }
 
+// -----------------------------------------------------------------------
+// Load and prepare the currently selected cartridge image.
+// -----------------------------------------------------------------------
 void CartLoad(void)
 {
     u8 *cart_buffer = (u8 *) CartBuffer;
-
     memset(cart_buffer, 0x00, (512 * 1024)); // Nothing out there to start...
 
     if ((ROM_Memory[0] == 'R') && (ROM_Memory[1] == 'I') && (ROM_Memory[2] == 'F') && (ROM_Memory[3] == 'F') &&
         (ROM_Memory[8] == 'A') && (ROM_Memory[9] == 'M') && (ROM_Memory[10] == 'S') && (ROM_Memory[11] == '!'))
     {
         u32 total_len = (ROM_Memory[7] << 24) | (ROM_Memory[6] << 16) | (ROM_Memory[5] << 8) | (ROM_Memory[4] << 0);
-
         // ---------------------------------------------------------------------------
         // Set the 32 banks of CART memory. Not all banks need to be present and will
         // contain 0x00 values for any part of the cart not present in the .CPR file
@@ -791,6 +847,9 @@ static const u8 RamBankTable[8][4] =
     {0,7,2,3}   // 7: 0-7-2-3
 };
 
+// -----------------------------------------------------------------------
+// Configure the Z80 memory map for the current machine and cartridge state.
+// -----------------------------------------------------------------------
 ITCM_CODE void ConfigureMemory(void)
 {
     // ------------------------------------------------------------
@@ -802,7 +861,6 @@ ITCM_CODE void ConfigureMemory(void)
     else                  UROM_Ptr = CartBankPtr[1];
 
     u8 *LROM_Ptr = CartBankPtr[plus_cart_bank & 0x07];
-
     // ------------------------------------------------------------
     // 128K RAM. The RAM is always write-thru, so the write map always
     // points at RAM even when ROM is mapped over it for reading.
@@ -811,7 +869,6 @@ ITCM_CODE void ConfigureMemory(void)
     // each entry is pre-biased by the quarter's base address (i * 0x4000).
     // ------------------------------------------------------------
     const u8 *bank = RamBankTable[MMR & 0x07];
-
     for (int i = 0; i < 4; i++)
     {
         u8 *p = RAM_Memory + ((int)bank[i] - i) * 0x4000;
@@ -835,6 +892,9 @@ ITCM_CODE void ConfigureMemory(void)
     }
 }
 
+// -----------------------------------------------------------------------
+// Update the PSG bus state from the current PPI port values.
+// -----------------------------------------------------------------------
 static inline void update_psg_bus(void)
 {
     switch (portC & 0xC0)
@@ -851,6 +911,9 @@ static inline void update_psg_bus(void)
 // -------------------------------------------------------------------------------------------
 // The CRTC and Joystick is read here... as well as the 'Pause' button on the console itself.
 // -------------------------------------------------------------------------------------------
+// -----------------------------------------------------------------------
+// Read a byte from an Amstrad I/O port.
+// -----------------------------------------------------------------------
 ITCM_CODE unsigned char cpu_readport_ams(register unsigned short Port)
 {
     extern u8 pause_pressed;
@@ -891,7 +954,6 @@ ITCM_CODE unsigned char cpu_readport_ams(register unsigned short Port)
                     {
                         // Otherwise return Keyboard bits...
                         u8 keyBits = 0x00;
-
                         switch (portC & 0xF)
                         {
                             case 0x03:
@@ -935,6 +997,9 @@ ITCM_CODE unsigned char cpu_readport_ams(register unsigned short Port)
 // #BEXX    %x0xxxx10 xxxxxxxx  6845 CRTC Status (as far as supported) - Read
 // #BFXX    %x0xxxx11 xxxxxxxx  6845 CRTC Data In (as far as supported) - Read
 // -----------------------------------------------------------------------------
+// -----------------------------------------------------------------------
+// Write a byte to an Amstrad I/O port.
+// -----------------------------------------------------------------------
 ITCM_CODE void cpu_writeport_ams(register unsigned short Port,register unsigned char Value)
 {
     if (!(Port & 0x0800)) // PPI / PSG
@@ -1024,7 +1089,6 @@ ITCM_CODE void cpu_writeport_ams(register unsigned short Port,register unsigned 
             {
                 u8 pen = (PENR & 0x10) ? 16 : (PENR & 0x0F);
                 u8 color = ink_map[Value & 0x1F];
-
                 if (plus_asic_unlocked || plus_palette_converted)
                 {
                     plus_update_legacy_palette(pen, color);
@@ -1090,6 +1154,9 @@ ITCM_CODE void cpu_writeport_ams(register unsigned short Port,register unsigned 
 // works fine so long as the game does not need to go back out to the
 // tape to load another segment of the game.
 // ----------------------------------------------------------------------
+// -----------------------------------------------------------------------
+// Reset the Amstrad machine, ASIC, memory map, and peripheral state.
+// -----------------------------------------------------------------------
 void amstrad_reset(void)
 {
     amstrad_set_palette();
@@ -1217,6 +1284,9 @@ void amstrad_reset(void)
 // emulation - it's not perfect. We have a few tweaks/tricks that can be
 // configured to help keep things in alignment and keep the game running.
 // -----------------------------------------------------------------------------
+// -----------------------------------------------------------------------
+// Run the Amstrad emulation for one scheduled frame or execution slice.
+// -----------------------------------------------------------------------
 ITCM_CODE u32 amstrad_run(void)
 {
     if (file_size == 0) return 1;
@@ -1236,7 +1306,6 @@ ITCM_CODE u32 amstrad_run(void)
 
     // Process 1 scanline for the mighty CRTC controller chip
     u8 vsync = crtc_render_screen_line();
-
     // CPC+: any raster interrupt the CRTC just raised goes to the Z80 now (optionally a little later
     // in the line - see plus_irq_latency). The pixels are unaffected: only the interrupt timing moves.
     if (plus_irq_latency) ExecZ80(CPU.Target + plus_irq_latency);
