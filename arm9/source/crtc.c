@@ -78,8 +78,6 @@ u32 plus_row_step       __attribute__((section(".dtcm"))) = 0;          // the a
 
 u8 inks_stale_modes     __attribute__((section(".dtcm"))) = 0x0F;       // bit per RMR mode whose pre-inked table is out of date
 
-static void crtc_plus_init_scroll_tables(void);
-
 // --- Rupture support (split screens) ---
 u8  r0_trick_hold        __attribute__((section(".dtcm"))) = 0;    // Non-zero: the game is splitting scanlines with R0
 u32 ma_row               __attribute__((section(".dtcm"))) = 0;    // ADVANCED: start address of current char row (the CRTC's VMA')
@@ -313,171 +311,8 @@ static ITCM_CODE __attribute__((noinline)) void crtc_next_char_row(void)
 // each byte, so shift decoded pixel values and re-pack rather than shifting
 // the raw byte.
 // ---------------------------------------------------------------------------
-// Small byte conversion tables keep the SSCR path cheap on ARM9.  The
-// tables convert one CPC byte to a linear sequence of pixel palette indices
-// and back; the actual scroll is then just two shifts and an OR.
-static u8 crtc_plus_decode0[256] __attribute__((section(".dtcm")));
-static u8 crtc_plus_encode0[256] __attribute__((section(".dtcm")));
-static u8 crtc_plus_decode1[256] __attribute__((section(".dtcm")));
-static u8 crtc_plus_encode1[256] __attribute__((section(".dtcm")));
-static u8 crtc_plus_tables_ready __attribute__((section(".dtcm"))) = 0;
 
-// -----------------------------------------------------------------------
-// Initialize lookup tables used by CPC Plus horizontal scrolling.
-// -----------------------------------------------------------------------
-static void crtc_plus_init_scroll_tables(void)
-{
-    if (crtc_plus_tables_ready) return;
 
-    for (u32 b = 0; b < 256; b++)
-    {
-        u8 p0, p1, p2, p3;
-        // Mode 0: two 4-bit pixels, bits interleaved by bitplane.
-        p0 = ((b >> 7) & 1) | (((b >> 5) & 1) << 1) |
-             (((b >> 3) & 1) << 2) | (((b >> 1) & 1) << 3);
-        p1 = ((b >> 6) & 1) | (((b >> 4) & 1) << 1) |
-             (((b >> 2) & 1) << 2) | ((b & 1) << 3);
-        crtc_plus_decode0[b] = (p0 << 4) | p1;
-        crtc_plus_encode0[(p0 << 4) | p1] = (u8)b;
-
-        // Mode 1: four 2-bit pixels, two interleaved bitplanes.
-        p0 = ((b >> 7) & 1) | (((b >> 3) & 1) << 1);
-        p1 = ((b >> 6) & 1) | (((b >> 2) & 1) << 1);
-        p2 = ((b >> 5) & 1) | (((b >> 1) & 1) << 1);
-        p3 = ((b >> 4) & 1) | ((b & 1) << 1);
-        crtc_plus_decode1[b] = (p0 << 6) | (p1 << 4) | (p2 << 2) | p3;
-        crtc_plus_encode1[crtc_plus_decode1[b]] = (u8)b;
-    }
-
-    crtc_plus_tables_ready = 1;
-}
-
-// -----------------------------------------------------------------------
-// Fetch one byte using the CPC Plus soft-scroll rules.
-// -----------------------------------------------------------------------
-static inline u8 crtc_plus_scroll_byte(const u8 *line, u32 offset, u8 mode, u8 sscr)
-{
-    u32 idx = offset & 0x07FFu;
-    u32 m = mode;
-    u32 shift_pixels = (m == 0u) ? (u32)(sscr >> 2) : ((m == 1u) ? (u32)(sscr >> 1) : (u32)sscr);
-    if (shift_pixels == 0u)
-    {
-        return line[idx];
-    }
-
-    if (m == 2u)
-    {
-        u32 byte_back = shift_pixels >> 3;
-        u32 rem = shift_pixels & 7u;
-        u32 b1 = line[(idx - byte_back) & 0x07FFu];
-        if (rem == 0u)
-        {
-            return (u8)b1;
-        }
-        u32 b0 = line[(idx - byte_back - 1u) & 0x07FFu];
-        return (u8)((b0 << (8u - rem)) | (b1 >> rem));
-    }
-
-    if (m == 1u)
-    {
-        if (shift_pixels <= 4u)
-        {
-            u32 prev = crtc_plus_decode1[line[(idx - 1u) & 0x07FFu]];
-            u32 curr = crtc_plus_decode1[line[idx]];
-            u32 shift = shift_pixels << 1;
-            return crtc_plus_encode1[((prev << (8u - shift)) | (curr >> shift)) & 0xFFu];
-        }
-        else
-        {
-            u32 prev2 = crtc_plus_decode1[line[(idx - 2u) & 0x07FFu]];
-            u32 prev1 = crtc_plus_decode1[line[(idx - 1u) & 0x07FFu]];
-            u32 shift = (shift_pixels - 4u) << 1;
-            return crtc_plus_encode1[((prev2 << (8u - shift)) | (prev1 >> shift)) & 0xFFu];
-        }
-    }
-
-    // Mode 0: shift_pixels in 1..3
-    if (shift_pixels <= 2u)
-    {
-        u32 prev = crtc_plus_decode0[line[(idx - 1u) & 0x07FFu]];
-        u32 curr = crtc_plus_decode0[line[idx]];
-        u32 shift = shift_pixels << 2;
-        return crtc_plus_encode0[((prev << (8u - shift)) | (curr >> shift)) & 0xFFu];
-    }
-    else
-    {
-        // shift_pixels == 3: pull from 2 bytes back and 1 byte back
-        u32 prev2 = crtc_plus_decode0[line[(idx - 2u) & 0x07FFu]];
-        u32 prev1 = crtc_plus_decode0[line[(idx - 1u) & 0x07FFu]];
-        return crtc_plus_encode0[((prev2 << 4) | (prev1 >> 4)) & 0xFFu];
-    }
-}
-
-// -----------------------------------------------------------------------
-// Fetch the first output pair for a CPC Plus scrolled scanline.
-// -----------------------------------------------------------------------
-static inline u16 crtc_plus_scroll_pair0(const u8 *line, u32 offset, u8 sscr)
-{
-    u32 idx = offset & 0x07FFu;
-    u32 shift_pixels = (u32)(sscr >> 2);
-    if (shift_pixels > 2u)
-    {
-        u32 b0 = crtc_plus_scroll_byte(line, idx, 0, sscr);
-        u32 b1 = crtc_plus_scroll_byte(line, (idx + 1u) & 0x07FFu, 0, sscr);
-        return (u16)(b0 | (b1 << 8));
-    }
-
-    u32 curr = line[idx];
-    u32 next = line[(idx + 1u) & 0x07FFu];
-    if (shift_pixels == 0u)
-        return (u16)(curr | (next << 8));
-
-    u32 prev = line[(idx - 1u) & 0x07FFu];
-    u32 shift = shift_pixels << 2;
-    u32 inv_shift = 8u - shift;
-    u32 d0 = crtc_plus_decode0[prev];
-    u32 d1 = crtc_plus_decode0[curr];
-    u32 d2 = crtc_plus_decode0[next];
-    u32 out0 = crtc_plus_encode0[((d0 << inv_shift) | (d1 >> shift)) & 0xFFu];
-    u32 out1 = crtc_plus_encode0[((d1 << inv_shift) | (d2 >> shift)) & 0xFFu];
-    return (u16)(out0 | (out1 << 8));
-}
-
-// -----------------------------------------------------------------------
-// Fetch and compose the next output pair for a CPC Plus scrolled scanline.
-// -----------------------------------------------------------------------
-static inline void crtc_plus_scroll_pair1(const u8 *line, u32 offset, u8 sscr, u8 *out0, u8 *out1)
-{
-    u32 idx = offset & 0x07FFu;
-    u32 shift_pixels = (u32)(sscr >> 1);
-    u32 pixels_per_byte = 4u;
-    if (shift_pixels > pixels_per_byte)
-    {
-        *out0 = crtc_plus_scroll_byte(line, idx, 1, sscr);
-        *out1 = crtc_plus_scroll_byte(line, (idx + 1u) & 0x07FFu, 1, sscr);
-        return;
-    }
-
-    u32 curr = line[idx];
-    u32 next = line[(idx + 1u) & 0x07FFu];
-    if (shift_pixels == 0u)
-    {
-        *out0 = (u8)curr;
-        *out1 = (u8)next;
-        return;
-    }
-
-    u32 prev = line[(idx - 1u) & 0x07FFu];
-    u32 shift = shift_pixels << 1;
-    u32 inv_shift = 8u - shift;
-    u32 d0 = crtc_plus_decode1[prev];
-    u32 d1 = crtc_plus_decode1[curr];
-    u32 d2 = crtc_plus_decode1[next];
-    *out0 = crtc_plus_encode1[((d0 << inv_shift) | (d1 >> shift)) & 0xFFu];
-    *out1 = crtc_plus_encode1[((d1 << inv_shift) | (d2 >> shift)) & 0xFFu];
-}
-
-// file scope, NOT ITCM_CODE (rare path)
 // -----------------------------------------------------------------------
 // Resolve the next CPC Plus video-memory page for the requested address.
 // -----------------------------------------------------------------------
@@ -485,6 +320,22 @@ static __attribute__((noinline)) u8 *plus_next_page(u32 ma_x, u32 raster_base)
 {
     return RAM_Memory + ((((ma_x & 0x6000) << 1) | raster_base) & 0xF800);
 }
+
+// One scrolled word: win holds bytes line[o-2..o+1] (prev word in low half, current in high half).
+// D  = the byte-shifted word, Dp = the same stream one byte earlier (the 'prev' input for the pixel shift).
+#define PLUS_SCROLL_LOOP(TBL, OUT)                                            \
+    for (; x < words; x++)                                                    \
+    {                                                                         \
+        win = (win >> 16) | ((u32)*(const u16*)(pixelPtr2K + offset) << 16);  \
+        u32 D  = (win >> dsh) & 0xFFFFu;                                      \
+        u32 Dp = (win >> (dsh - 8u)) & 0xFFFFu;                               \
+        (void)Dp;                                                             \
+        u32 o  = (OUT);                                                       \
+        *vidBufDS++ = TBL[o & 0xFFu];                                         \
+        *vidBufDS++ = TBL[o >> 8];                                            \
+        PLUS_NEXT_WORD();                                                     \
+        if (!offset) win = (u32)*(const u16*)(pixelPtr2K + 0x07FE) << 16;     \
+    }
 
 #define PLUS_NEXT_WORD()                                              \
     do {                                                              \
@@ -757,14 +608,14 @@ ITCM_CODE u8 crtc_render_screen_line(void)
 
                         if (plus_horizontal_scroll)
                         {
-                            for (; x < CRTC[1]; x++)
-                            {
-                                u16 packed = crtc_plus_scroll_pair0(pixelPtr2K + (offset & 0x4000), offset & 0x07FF, plus_horizontal_scroll);
-                                *vidBufDS++ = pre_inked_mode0[packed & 0xFFu];
-                                *vidBufDS++ = pre_inked_mode0[packed >> 8];
+                            const int  words = CRTC[1];
+                            const u32 *tbl   = pre_inked_mode0;
+                            u32 sp  = (plus_horizontal_scroll >> 2) & 3u;
+                            u32 dsh = 16u - ((sp >> 1) << 3);                       // 16: no byte shift, 8: one byte back
+                            u32 win = (u32)*(const u16*)(pixelPtr2K + ((offset - 2u) & 0x07FEu)) << 16;
 
-                                PLUS_NEXT_WORD();
-                            }
+                            if (sp & 1u) { PLUS_SCROLL_LOOP(tbl, (((Dp & 0x5555u) << 1) | ((D & 0xAAAAu) >> 1))) }
+                            else         { PLUS_SCROLL_LOOP(tbl, D) }
                         }
                         else
                         {
@@ -813,14 +664,21 @@ ITCM_CODE u8 crtc_render_screen_line(void)
 
                         if (plus_horizontal_scroll)
                         {
-                            for (; x < CRTC[1]; x++)
+                            const int  words = CRTC[1];
+                            const u32 *tbl   = pre_inked_mode1;
+                            u32 sp  = (plus_horizontal_scroll >> 1) & 7u;
+                            u32 dsh = 16u - ((sp >> 2) << 3);
+                            u32 k   = sp & 3u;
+                            u32 win = (u32)*(const u16*)(pixelPtr2K + ((offset - 2u) & 0x07FEu)) << 16;
+
+                            if (k)
                             {
-                                u8 b0, b1;
-                                crtc_plus_scroll_pair1(pixelPtr2K + (offset & 0x4000), offset & 0x07FF, plus_horizontal_scroll, &b0, &b1);
-                                *vidBufDS++ = pre_inked_mode1[b0];
-                                *vidBufDS++ = pre_inked_mode1[b1];
-                                PLUS_NEXT_WORD();
+                                const u32 m  = (0x0Fu >> k) * 0x1111u;              // 0x7777 / 0x3333 / 0x1111
+                                const u32 nm = ~m & 0xFFFFu;
+                                const u32 ks = 4u - k;
+                                PLUS_SCROLL_LOOP(tbl, (((D >> k) & m) | ((Dp << ks) & nm)))
                             }
+                            else { PLUS_SCROLL_LOOP(tbl, D) }
                         }
                         else
                         {
@@ -1052,6 +910,4 @@ void crtc_reset(void)
     CRTC[16] = 0;
     CRTC[17] = 0;
     CRTC[31] = 0; // CRTC v0
-
-    crtc_plus_init_scroll_tables();
 }

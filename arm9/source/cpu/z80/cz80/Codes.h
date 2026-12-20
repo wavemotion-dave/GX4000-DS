@@ -239,6 +239,7 @@ case INA:  I=OpZ80(CPU.PC.W++);CPU.AF.B.h=InZ80(I|(CPU.AF.W&0xFF00));break;
 
 case HALT:
   CPU.PC.W--;
+  CPU.HaltCounter++;
   CPU.IFF|=IFF_HALT;
   break;
 

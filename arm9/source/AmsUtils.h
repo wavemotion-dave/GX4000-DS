@@ -18,9 +18,11 @@
 #define MAX_FILES                   1024
 #define MAX_FILENAME_LEN            160
 #define MAX_ROM_SIZE               (1024*1024) // CPR files max is 512K but some CPRs are slightly larger before unpacking...
+#define MAX_CART_SIZE              (512*1024)  // The Plus CART maxes out at 512K
+#define MAX_RAM_SIZE                0x20000    // Internally 'upgraded' GX-4000 at 128K of RAM (normally 64K)
 
 #define MAX_CONFIGS                 1024
-#define CONFIG_VERSION              0x0003
+#define CONFIG_VERSION              0x0004
 
 #define AMSTRAD_FILE                0x01
 #define DIRECTORY                   0x02
@@ -109,8 +111,8 @@ extern u32 file_crc;
 extern u8 portA, portB, portC, portDIR;
 
 extern u8 ROM_Memory[MAX_ROM_SIZE];
-extern u8 RAM_Memory[0x20000];
-extern u8 CartBuffer[512*1024];
+extern u8 RAM_Memory[MAX_RAM_SIZE];
+extern u8 CartBuffer[MAX_CART_SIZE];
 
 extern u8 *MemoryMapR[4];
 extern u8 *MemoryMapW[4];

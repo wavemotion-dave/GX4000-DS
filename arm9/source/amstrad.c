@@ -219,48 +219,54 @@ static void plus_enable_asic(void)
     inks_changed = 1;
 }
 
-// The 14-byte key locks the ASIC; a following 0xEE unlocks it.
 // -----------------------------------------------------------------------
 // Process one byte of the ASIC lock and unlock sequence.
 // -----------------------------------------------------------------------
+#define PLUS_KEY_LEN   13   // FF 77 B3 ... 8A  (the CD STATE byte is handled separately)
+#define PLUS_ACQ_POS   15   // marker: next byte is the ACQ byte, ignored
+
 static void plus_asic_lock_write(u8 value)
 {
-    if (value == 0)
+    if (plus_unlock_pos == PLUS_ACQ_POS)    // ACQ: any value, no effect
     {
         plus_unlock_pos = 0;
         return;
     }
 
-    if (plus_unlock_pos < sizeof(plus_unlock_sequence))
+    if (value == 0)                         // the zero of the sync pair
     {
-        if (value == plus_unlock_sequence[plus_unlock_pos])
-        {
-            if (++plus_unlock_pos == sizeof(plus_unlock_sequence) && plus_asic_unlocked)
-            {
-                plus_asic_unlocked = 0;
-                plus_register_page = 0;
-
-                // Discard any outstanding ASIC interrupt when the ASIC is locked.
-                plus_irq_pending = 0;
-
-                // CPU.IRequest == 0 is our marker for an asserted ASIC INT line.
-                if (CPU.IRequest == 0)
-                    CPU.IRequest = INT_NONE;
-            }
-        }
-        else
-        {
-            plus_unlock_pos = (value == plus_unlock_sequence[0]) ? 1 : 0;
-        }
+        plus_unlock_pos = 0;
         return;
     }
 
-    if (value == 0xEE && !plus_asic_unlocked)
+    if (plus_unlock_pos < PLUS_KEY_LEN)
     {
-        plus_asic_unlocked = 1;
-        plus_enable_asic();
+        if (value == plus_unlock_sequence[plus_unlock_pos]) plus_unlock_pos++;
+        else plus_unlock_pos = (value == plus_unlock_sequence[0]) ? 1 : 0;
+        return;
     }
-    plus_unlock_pos = 0;
+
+    // STATE byte: CD unlocks, anything else locks
+    if (value == 0xCD)
+    {
+        if (!plus_asic_unlocked)
+        {
+            plus_asic_unlocked = 1;
+            plus_enable_asic();
+        }
+        plus_unlock_pos = PLUS_ACQ_POS;
+    }
+    else
+    {
+        if (plus_asic_unlocked)
+        {
+            plus_asic_unlocked = 0;
+            plus_register_page = 0;
+            plus_irq_pending = 0;
+            if (CPU.IRequest == 0) CPU.IRequest = INT_NONE;
+        }
+        plus_unlock_pos = 0;
+    }
 }
 
 // -----------------------------------------------------------------------
@@ -647,99 +653,177 @@ u8 amstrad_asic_sscr(void)
 // -----------------------------------------------------------------------
 // Render the active CPC Plus sprites into one output scanline.
 // -----------------------------------------------------------------------
+
+// The ORIGINAL per-sprite code, verbatim apart from continue->return.
+// Used for clipped sprites, negative X and odd magnifications. Not ITCM, not inlined.
+static __attribute__((noinline)) void sprite_render_slow(u16 *line16, int max_x, int sprite, int y)
+{
+    u8 mag_x = plus_sprite_mag_x[sprite];
+    u8 mag_y = plus_sprite_mag_y[sprite];
+    int source_y = y - plus_sprite_y[sprite];
+    if (!mag_x || !mag_y || source_y < 0 ||
+        source_y >= 16 * mag_y) return;
+
+    source_y /= mag_y;
+
+    int sprite_x = plus_sprite_x[sprite];
+    int left = sprite_x / 2;
+    int width = 8 * mag_x;
+    const u8 *src = &plus_asic_ram[(sprite << 8) +
+                                   (source_y << 4)];
+
+    const u8 *pal = &plus_palette_index[16];
+    int x = 0;
+    // Handle odd starting pixel.
+    if (left & 1)
+    {
+        int dest_x = left;
+        if (dest_x >= 0 && dest_x < max_x)
+        {
+            u8 color = src[0] & 0x0F;
+            if (color)
+            {
+                u16 *p = &line16[dest_x >> 1];
+                *p = (*p & 0x00FF) | ((u16)pal[color] << 8);
+            }
+        }
+
+        x++;
+        left++;
+    }
+
+    // Source pixel position, in half-pixel units.
+    int source_pos = (sprite_x & 2) ? 2 : 0;
+    for (; x + 1 < width; x += 2)
+    {
+        int dest_x = left + x - ((sprite_x / 2) & 1);
+        if (dest_x < 0 || dest_x + 1 >= max_x)
+        {
+            source_pos += 4;
+            continue;
+        }
+
+        u8 c0 = src[source_pos / mag_x] & 0x0F;
+        u8 c1 = src[(source_pos + 2) / mag_x] & 0x0F;
+        source_pos += 4;
+
+        if (c0 | c1)
+        {
+            u16 *p = &line16[dest_x >> 1];
+            if (c0 && c1)
+            {
+                *p = pal[c0] | ((u16)pal[c1] << 8);
+            }
+            else
+            {
+                u16 value = *p;
+                if (c0) value = (value & 0xFF00) | pal[c0];
+                if (c1) value = (value & 0x00FF) | ((u16)pal[c1] << 8);
+
+                *p = value;
+            }
+        }
+    }
+
+    // Trailing pixel.
+    if (x < width)
+    {
+        int dest_x = left + x - ((sprite_x / 2) & 1);
+        if (dest_x >= 0 && dest_x < max_x)
+        {
+            u8 color = src[source_pos / mag_x] & 0x0F;
+            if (color)
+            {
+                u16 *p = &line16[dest_x >> 1];
+                if (dest_x & 1)
+                    *p = (*p & 0x00FF) | ((u16)pal[color] << 8);
+                else
+                    *p = (*p & 0xFF00) | pal[color];
+            }
+        }
+    }
+}
+
+static inline int sprite_mag_ok(u32 m) { return (m == 1) || (m == 2) || (m == 4); }
+
+// One sprite row, fully on screen, no bounds checks. p = &line16[L0 >> 1].
+// Sprite pixel j always samples src[(2*j) >> sx] where sx = log2(mag_x).
+static inline __attribute__((always_inline))
+void sprite_row_fast(u16 *p, u32 L0, u32 width, const u8 *src, const u8 *pal, const u32 sx)
+{
+    u32 j = 0;
+    if (L0 & 1)                                   // odd start: first pixel is the high byte
+    {
+        u32 c = src[0] & 0x0F;
+        if (c) *p = (*p & 0x00FF) | ((u16)pal[c] << 8);
+        p++; j = 1;
+    }
+
+    for (; j + 1 < width; j += 2, p++)
+    {
+        u32 c0 = src[(j << 1) >> sx] & 0x0F;
+        u32 c1 = src[((j << 1) + 2) >> sx] & 0x0F;
+        if (c0 | c1)
+        {
+            if (c0 && c1)
+            {
+                *p = pal[c0] | ((u16)pal[c1] << 8);
+            }
+            else
+            {
+                u16 v = *p;
+                if (c0) v = (v & 0xFF00) | pal[c0];
+                if (c1) v = (v & 0x00FF) | ((u16)pal[c1] << 8);
+                *p = v;
+            }
+        }
+    }
+
+    if (j < width)                                // only an odd start leaves one trailing low byte
+    {
+        u32 c = src[(j << 1) >> sx] & 0x0F;
+        if (c) *p = (*p & 0xFF00) | pal[c];
+    }
+}
+
 ITCM_CODE void amstrad_render_sprites(u8 *line, int y)
 {
     if (!plus_asic_unlocked || !plus_sprite_active || y < 0 || y >= 256) return;
 
     u16 *line16 = (u16 *)line;
-    int max_x = (CRTC[3] & 1) ? 508 : 512;
-    for (int sprite = 15; sprite >= 0; sprite--)
+    const int max_x = (CRTC[3] & 1) ? 508 : 512;
+    const u8 *pal = &plus_palette_index[16];
+
+    u32 mask = (u32)plus_sprite_active;
+    while (mask)
     {
-        if (!(plus_sprite_active & (1 << sprite))) continue;
+        int sprite = 31 - __builtin_clz(mask);    // highest slot first: same draw order as before
+        mask &= ~(1u << sprite);
 
-        u8 mag_x = plus_sprite_mag_x[sprite];
-        u8 mag_y = plus_sprite_mag_y[sprite];
+        u32 mag_x = plus_sprite_mag_x[sprite];
+        u32 mag_y = plus_sprite_mag_y[sprite];
         int source_y = y - plus_sprite_y[sprite];
-        if (!mag_x || !mag_y || source_y < 0 ||
-            source_y >= 16 * mag_y) continue;
-
-        source_y /= mag_y;
+        if (!mag_x || !mag_y || source_y < 0 || source_y >= (int)(16 * mag_y)) continue;
 
         int sprite_x = plus_sprite_x[sprite];
-        int left = sprite_x / 2;
-        int width = 8 * mag_x;
-        const u8 *src = &plus_asic_ram[(sprite << 8) +
-                                       (source_y << 4)];
+        int width    = 8 * mag_x;
+        int L0       = sprite_x >> 1;
 
-        const u8 *pal = &plus_palette_index[16];
-        int x = 0;
-        // Handle odd starting pixel.
-        if (left & 1)
+        if (sprite_x >= 0 && sprite_mag_ok(mag_x) && sprite_mag_ok(mag_y) && (L0 + width) <= max_x)
         {
-            int dest_x = left;
-            if (dest_x >= 0 && dest_x < max_x)
+            source_y >>= (mag_y >> 1);            // 1,2,4 -> 0,1,2
+            const u8 *src = &plus_asic_ram[(sprite << 8) + (source_y << 4)];
+            u16 *p = &line16[L0 >> 1];
+            switch (mag_x)
             {
-                u8 color = src[0] & 0x0F;
-                if (color)
-                {
-                    u16 *p = &line16[dest_x >> 1];
-                    *p = (*p & 0x00FF) | ((u16)pal[color] << 8);
-                }
-            }
-
-            x++;
-            left++;
-        }
-
-        // Source pixel position, in half-pixel units.
-        int source_pos = (sprite_x & 2) ? 2 : 0;
-        for (; x + 1 < width; x += 2)
-        {
-            int dest_x = left + x - ((sprite_x / 2) & 1);
-            if (dest_x < 0 || dest_x + 1 >= max_x)
-            {
-                source_pos += 4;
-                continue;
-            }
-
-            u8 c0 = src[source_pos / mag_x] & 0x0F;
-            u8 c1 = src[(source_pos + 2) / mag_x] & 0x0F;
-            source_pos += 4;
-
-            if (c0 | c1)
-            {
-                u16 *p = &line16[dest_x >> 1];
-                if (c0 && c1)
-                {
-                    *p = pal[c0] | ((u16)pal[c1] << 8);
-                }
-                else
-                {
-                    u16 value = *p;
-                    if (c0) value = (value & 0xFF00) | pal[c0];
-                    if (c1) value = (value & 0x00FF) | ((u16)pal[c1] << 8);
-
-                    *p = value;
-                }
+                case 1:  sprite_row_fast(p, L0, width, src, pal, 0); break;
+                case 2:  sprite_row_fast(p, L0, width, src, pal, 1); break;
+                default: sprite_row_fast(p, L0, width, src, pal, 2); break;
             }
         }
-
-        // Trailing pixel.
-        if (x < width)
+        else
         {
-            int dest_x = left + x - ((sprite_x / 2) & 1);
-            if (dest_x >= 0 && dest_x < max_x)
-            {
-                u8 color = src[source_pos / mag_x] & 0x0F;
-                if (color)
-                {
-                    u16 *p = &line16[dest_x >> 1];
-                    if (dest_x & 1)
-                        *p = (*p & 0x00FF) | ((u16)pal[color] << 8);
-                    else
-                        *p = (*p & 0xFF00) | pal[color];
-                }
-            }
+            sprite_render_slow(line16, max_x, sprite, y);
         }
     }
 }
@@ -748,41 +832,94 @@ ITCM_CODE void amstrad_render_sprites(u8 *line, int y)
 // -----------------------------------------------------------------------
 // Build the cached pixel expansion table for the selected display mode.
 // -----------------------------------------------------------------------
+// Spreads a 4-bit mode-0 pixel value to its bit positions in the CPC byte for pixel 0
+// (value bit0->b7, bit1->b3, bit2->b5, bit3->b1). Pixel 1 uses the same layout >> 1.
+static u8 ink_spread0[16] __attribute__((section(".dtcm"))) =
+{
+    0x00, 0x80, 0x08, 0x88, 0x20, 0xA0, 0x28, 0xA8,
+    0x02, 0x82, 0x0A, 0x8A, 0x22, 0xA2, 0x2A, 0xAA
+};
+
+// Mode 1: byte-lane mask for a 4-bit nibble (nibble bit 3 -> byte 0 ... bit 0 -> byte 3).
+static u32 ink_mask1[16] __attribute__((section(".dtcm"))) =
+{
+    0x00000000, 0xFF000000, 0x00FF0000, 0xFFFF0000,
+    0x0000FF00, 0xFF00FF00, 0x00FFFF00, 0xFFFFFF00,
+    0x000000FF, 0xFF0000FF, 0x00FF00FF, 0xFFFF00FF,
+    0x0000FFFF, 0xFF00FFFF, 0x00FFFFFF, 0xFFFFFFFF
+};
+
 void compute_pre_inked(u8 mode)
 {
-    if (mode == 0) // Mode 0
+    if (mode == 0) // Mode 0: two 4-bit pixels, each shown as 2 identical DS pixels
     {
-        for (int pixel=0; pixel < 256; pixel++)
+        u32 lo[16], hi[16];
+        for (u32 v = 0; v < 16; v++)
         {
-            u8 pixel0 = INK[((pixel & 0x80) >> 7) | ((pixel & 0x20) >> 3) | ((pixel & 0x08) >> 2) | ((pixel & 0x02) << 2)];
-            u8 pixel1 = INK[((pixel & 0x40) >> 6) | ((pixel & 0x10) >> 2) | ((pixel & 0x04) >> 1) | ((pixel & 0x01) << 3)];
-            pre_inked_mode0[pixel] = (pixel1 << 24) | (pixel1 << 16) | (pixel0 << 8) | (pixel0 << 0);
+            u32 c = (u8)INK[v];
+            lo[v] = c * 0x00000101u;        // pixel0 in bytes 0,1
+            hi[v] = c * 0x01010000u;        // pixel1 in bytes 2,3
+        }
+
+        for (u32 p0 = 0; p0 < 16; p0++)
+        {
+            const u32 base = ink_spread0[p0];
+            const u32 l    = lo[p0];
+            for (u32 p1 = 0; p1 < 16; p1++)
+            {
+                pre_inked_mode0[base | (ink_spread0[p1] >> 1)] = l | hi[p1];
+            }
         }
     }
-    if (mode == 1) // Mode 1
+    else if (mode == 1) // Mode 1: four 2-bit pixels
     {
-        for (int pixel=0; pixel < 256; pixel++)
+        const u32 i0 = (u8)INK[0], i1 = (u8)INK[1], i2 = (u8)INK[2], i3 = (u8)INK[3];
+
+        // For each low nibble: A = ink chosen when the matching high-nibble bit is 0,
+        // B = ink chosen when it is 1, one byte lane per pixel.
+        u32 A[16], D[16];
+        for (u32 lo = 0; lo < 16; lo++)
         {
-            u8 pixel0 = INK[((pixel & 0x80) >> 7) | ((pixel & 0x08) >> 2)];
-            u8 pixel1 = INK[((pixel & 0x40) >> 6) | ((pixel & 0x04) >> 1)];
-            u8 pixel2 = INK[((pixel & 0x20) >> 5) | ((pixel & 0x02) >> 0)];
-            u8 pixel3 = INK[((pixel & 0x10) >> 4) | ((pixel & 0x01) << 1)];
-            pre_inked_mode1[pixel] = (pixel3 << 24) | (pixel2 << 16) | (pixel1 << 8) | (pixel0 << 0);
+            u32 a = 0, b = 0;
+            for (u32 j = 0; j < 4; j++)
+            {
+                u32 l = (lo >> (3 - j)) & 1;
+                a |= (l ? i2 : i0) << (8 * j);
+                b |= (l ? i3 : i1) << (8 * j);
+            }
+            A[lo] = a;
+            D[lo] = a ^ b;
+        }
+
+        for (u32 hi = 0; hi < 16; hi++)
+        {
+            const u32 m = ink_mask1[hi];
+            u32 *out = &pre_inked_mode1[hi << 4];
+            for (u32 lo = 0; lo < 16; lo++)
+            {
+                out[lo] = A[lo] ^ (D[lo] & m);
+            }
         }
     }
-    else if (mode == 2) // Mode 2
+    else if (mode == 2) // Mode 2: eight 1-bit pixels, OR'd in pairs into 4 output pixels
     {
-        for (int pixel=0; pixel < 256; pixel++)
+        const u32 i0 = (u8)INK[0], i1 = (u8)INK[1];
+        const u32 v[4] = { i0, i0 | i1, i0 | i1, i1 };
+
+        u32 nh[16];
+        for (u32 n = 0; n < 16; n++)
         {
-            u8 pixel0 = INK[((pixel & 0x80) >> 7)];
-            u8 pixel1 = INK[((pixel & 0x40) >> 6)];
-            u8 pixel2 = INK[((pixel & 0x20) >> 5)];
-            u8 pixel3 = INK[((pixel & 0x10) >> 4)];
-            u8 pixel4 = INK[((pixel & 0x08) >> 3)];
-            u8 pixel5 = INK[((pixel & 0x04) >> 2)];
-            u8 pixel6 = INK[((pixel & 0x02) >> 1)];
-            u8 pixel7 = INK[((pixel & 0x01) >> 0)];
-            pre_inked_mode2c[pixel] = ((pixel7 | pixel6) << 24) | ((pixel5 | pixel4) << 16) | ((pixel3 | pixel2) <<  8) | ((pixel1 | pixel0) <<  0);
+            nh[n] = v[n >> 2] | (v[n & 3] << 8);
+        }
+
+        for (u32 hi = 0; hi < 16; hi++)
+        {
+            const u32 h = nh[hi];
+            u32 *out = &pre_inked_mode2c[hi << 4];
+            for (u32 lo = 0; lo < 16; lo++)
+            {
+                out[lo] = h | (nh[lo] << 16);
+            }
         }
     }
 }

@@ -1,10 +1,10 @@
 /******************************************************************************
-*  GX4000 Z80 CPU 
+*  GX4000 Z80 CPU
 *
 * Note: Most of this file is from the ColEm emulator core by Marat Fayzullin
 *       but heavily modified for specific NDS use. If you want to use this
 *       code, you are advised to seek out the much more portable ColEm core
-*       and contact Marat.       
+*       and contact Marat.
 *
 ******************************************************************************/
 
@@ -26,8 +26,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-//#define ZEXALL_TEST          /* Uncomment this to run the ZEXALL Z80 instruction test */
 
                                /* Compilation options:       */
 #define LSB_FIRST              /* Compile for low-endian CPU */
@@ -108,6 +106,7 @@ typedef struct
   u32  TStates;                     /* Total CPU Cycles - reset 256 frames  */
   word EI_Delay;                    /* Enable Interrupt instruction delay   */
   u32  Target;                      /* CPU Target cycle to attain           */
+  u32  HaltCounter;                 /* To count number of halts...          */
 } Z80;
 
 

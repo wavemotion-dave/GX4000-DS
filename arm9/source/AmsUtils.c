@@ -737,7 +737,7 @@ void SetDefaultGameConfig(void)
     myConfig.offsetY     = 0;                       // Push the top border off the main display
     myConfig.scaleX      = 256;                     // Scale the 320 pixels of display to the DS 256 pixels (squashed... booo!)
     myConfig.scaleY      = 200;                     // Scale the 200 pixels of display to the DS 200 (yes, there is only 192 so this will cut... use PAN UP/DN)
-                                                    
+
     myConfig.autoSize    = 1;                       // Default to Auto-Size the screen
     myConfig.screenTop   = 0;                       // Normal screen top position
     myConfig.crtcDriver  = CRTC_DRV_NORMAL;         // Default is normal CRTC driver
@@ -798,7 +798,7 @@ void ApplyGameTweaks(char *filename)
 
     if (strstr(szName, "HYPER DRIVE")   != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;    // Hyper Drive doesn't handle the normal CRTC driver well
     if (strstr(szName, "HYPERDRIVE")    != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;    // Hyper Drive doesn't handle the normal CRTC driver well
-    
+
     if (strstr(szName, "YESOD")         != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;    // Yesod Doesn't handle the normal CRTC driver well
 
     if (strstr(szName, "DIZZY3")        != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
@@ -806,8 +806,6 @@ void ApplyGameTweaks(char *filename)
     if (strstr(szName, "DIZZY-III")     != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
     if (strstr(szName, "DIZZY III")     != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
     if (strstr(szName, "FANTASY WORLD") != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
-    
-    if (strstr(szName, "SONIC")         != 0)   myConfig.frameSkip = 1;                     // Sonic GX hits the emulator hard... need some frameskip    
 }
 
 // -------------------------------------------------------------------------
@@ -820,7 +818,7 @@ void FindConfig(char *filename)
     // below, we will fill in the config with data read from the file.
     // -----------------------------------------------------------------
     SetDefaultGameConfig();
-    
+
     // ---------------------------------------------------------------------
     // And now some special cases for games that require different settings
     // ---------------------------------------------------------------------
@@ -872,9 +870,9 @@ const struct options_t Option_Table[2][20] =
         {"START",          {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[8],         9},
         {"SELECT",         {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[9],         9},
         {"KEYBD BRIGHT",   {"MAX BRIGHT", "DIM", "DIMMER", "DIMMEST"},                                                              &myGlobalConfig.keyboardDim, 4},
-#if 1                                          
+#if 1
         {"DEBUGGER",       {"OFF", "FPS", "DEBUG", "FULL DEBUG"},                                                               &myGlobalConfig.debugger,    4},
-#endif        
+#endif
 
         {NULL,             {"",      ""},                                                                                           NULL,                        1},
     },
@@ -1156,9 +1154,9 @@ u8 AmstradInit(char *szGame)
     REG_BG2PD = ydyBG;
     REG_BG3PA = xdxBG;
     REG_BG3PD = ydyBG;
-    
+
     useVRAM();
-    
+
     render_snow = 1;
 
     RetFct = loadgame(szGame);       // Load up the GX4000 game
@@ -1232,7 +1230,7 @@ void amstrad_set_palette(void)
     SPRITE_PALETTE[uBcl] = RGB15(r,g,b);
     BG_PALETTE[uBcl] = RGB15(r,g,b);
   }
-  
+
   // Reserve final 4 palette entries for TV snow.
   // These are independent of the CPC/ASIC palette.
   BG_PALETTE[252] = RGB15(0,  0,  0);
@@ -1243,7 +1241,7 @@ void amstrad_set_palette(void)
   SPRITE_PALETTE[252] = RGB15(0,  0,  0);
   SPRITE_PALETTE[253] = RGB15(10, 10, 10);
   SPRITE_PALETTE[254] = RGB15(21, 21, 21);
-  SPRITE_PALETTE[255] = RGB15(31, 31, 31);  
+  SPRITE_PALETTE[255] = RGB15(31, 31, 31);
 }
 
 
@@ -1328,7 +1326,7 @@ void intro_logo(void)
   while (!bOK) { if ( !(keysCurrent() & 0x1FFF) ) bOK=true; }
 
   FadeToColor(1,BLEND_FADE_WHITE | BLEND_SRC_BG0 | BLEND_DST_BG0,3,16,3);
-  
+
   // Clear the screen
   ClearLCD();
 }
@@ -1336,7 +1334,7 @@ void intro_logo(void)
 void ClearLCD(void)
 {
   memset((u8*)(0x06000000), 0x00, 0x20000);
-  memset((u8*)(0x06020000), 0x00, 0x20000);  
+  memset((u8*)(0x06020000), 0x00, 0x20000);
 }
 
 // -------------------------------------------

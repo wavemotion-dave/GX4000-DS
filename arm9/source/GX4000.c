@@ -41,14 +41,15 @@ u32 DX = 0;
 u32 DY = 0;
 
 
-u8 RAM_Memory[0x20000]      ALIGN(32) = {0};  // The Z80 Memory is 64K
-u8 ROM_Memory[MAX_ROM_SIZE] ALIGN(32) = {0};  // This is where we keep the raw untouched file as read from the SD card (.CPR raw)
-u8 CartBuffer[512*1024]     ALIGN(32) = {0};  // And this is where we decode the .CPR to (binary ready to execute)
+u8 RAM_Memory[MAX_RAM_SIZE]     ALIGN(32) = {0};  // The Z80 Memory is normally 64K but we 'upgrade' to 128K
+u8 ROM_Memory[MAX_ROM_SIZE]     ALIGN(32) = {0};  // This is where we keep the raw untouched file as read from the SD card (.CPR raw)
+u8 CartBuffer[MAX_CART_SIZE]    ALIGN(32) = {0};  // And this is where we decode the .CPR to (binary ready to execute)
 
 s16 temp_offset   __attribute__((section(".dtcm"))) = 0;
 u16 slide_dampen  __attribute__((section(".dtcm"))) = 0;
 u8 offset_allowed __attribute__((section(".dtcm"))) = 1;
 u8 pause_pressed  __attribute__((section(".dtcm"))) = 0;
+u8 bInMainMenu    __attribute__((section(".dtcm"))) = 0;
 
 // --------------------------------------------------
 // A few housekeeping vars to help with emulation...
@@ -139,8 +140,8 @@ mm_ds_system sys   __attribute__((section(".dtcm")));
 mm_stream myStream __attribute__((section(".dtcm")));
 
 #define WAVE_DIRECT_BUF_SIZE 2047
-u16 mixer_read      __attribute__((section(".dtcm"))) = 0;
-u16 mixer_write     __attribute__((section(".dtcm"))) = 0;
+u32 mixer_read      __attribute__((section(".dtcm"))) = 0;
+u32 mixer_write     __attribute__((section(".dtcm"))) = 0;
 s16 mixer[WAVE_DIRECT_BUF_SIZE+1] __attribute__((section(".dtcm"))) = {0};
 
 
@@ -154,9 +155,9 @@ int breather    __attribute__((section(".dtcm"))) = 0;
 
 ITCM_CODE mm_word OurSoundMixer(mm_word len, mm_addr dest, mm_stream_formats format)
 {
+    s16 *p = (s16*)dest;
     if (soundEmuPause)  // If paused, just "mix" in mute sound chip... all channels are OFF
     {
-        s16 *p = (s16*)dest;
         for (int i=0; i<len; i++)
         {
            *p++ = last_sample;      // To prevent pops and clicks... just keep outputting the last sample
@@ -164,17 +165,22 @@ ITCM_CODE mm_word OurSoundMixer(mm_word len, mm_addr dest, mm_stream_formats for
     }
     else
     {
-        s16 *p = (s16*)dest;
-        for (int i=0; i<len; i++)
-        {
-            if (mixer_read == mixer_write) {processDirectAudio();}
+        u32 mixer_read_local = mixer_read;
 
-            last_sample = mixer[mixer_read];
-            *p++ = last_sample;
-            mixer_read = (mixer_read + 1) & WAVE_DIRECT_BUF_SIZE;
+        for (int i=0; i<len>>1; i++)
+        {
+            if (mixer_read_local == mixer_write) {processDirectAudio();}
+
+            *p++ = mixer[mixer_read_local++];
+            *p++ = mixer[mixer_read_local++];
+            mixer_read_local &= WAVE_DIRECT_BUF_SIZE;
         }
         if (breather) {breather -= len; if (breather < 0) breather = 0;}
+
+        mixer_read = mixer_read_local;
     }
+
+    last_sample = *(p-1);
 
     return len;
 }
@@ -185,16 +191,19 @@ ITCM_CODE mm_word OurSoundMixer(mm_word len, mm_addr dest, mm_stream_formats for
 // --------------------------------------------------------------------------------------------
 ITCM_CODE void processDirectAudio(void)
 {
-    s16 mixbufAY[4];
+    s16 mixbufAY[2] __attribute__((aligned(4)));
     ay38910Mixer(2, mixbufAY, &myAY);
 
-    if (breather) {return;}
-    for (u8 i=0; i<2; i++)
+    if (breather) return;
+
+    u32 wr = mixer_write;
+    if (((mixer_read - wr - 1) & WAVE_DIRECT_BUF_SIZE) < 2)   // fewer than 2 free slots
     {
-        mixer[mixer_write] = mixbufAY[i];
-        mixer_write++; mixer_write &= WAVE_DIRECT_BUF_SIZE;
-        if (((mixer_write+1)&WAVE_DIRECT_BUF_SIZE) == mixer_read) {breather = 1024; return;}
+        breather = 1024;
+        return;
     }
+    *(u32*)&mixer[wr] = *(u32*)mixbufAY;                  // one word store for both samples
+    mixer_write = (wr + 2) & WAVE_DIRECT_BUF_SIZE;
 }
 
 // -----------------------------------------------------------------------
@@ -294,9 +303,11 @@ void ResetAmstrad(void)
   timingFrames  = 0;
   emuFps=0;
 
-  bottom_screen = 0;
-  temp_offset = 0;
+  bottom_screen  = 0;
+  temp_offset    = 0;
   offset_allowed = 1;
+  pause_pressed  = 0;
+  bInMainMenu    = 0;
 }
 
 //*********************************************************************************
@@ -342,7 +353,9 @@ void ShowDebugZ80(void)
         DSPrint(0,idx++,7, tmp);
         sprintf(tmp, "RMR %02X   MMR %02X", RMR, MMR);
         DSPrint(0,idx++,7, tmp);
-        sprintf(tmp, "PORTS %02X %02X %02X", portA, portB, portC);
+        sprintf(tmp, "PRT A=%02X B=%02X C=%02X", portA, portB, portC);
+        DSPrint(0,idx++,7, tmp);
+        sprintf(tmp, "HALTC %-8lu", CPU.HaltCounter);
         DSPrint(0,idx++,7, tmp);
 
         idx++;
@@ -557,7 +570,7 @@ void DS4000_main(void)
             DisplayStatusLine(false);
             emuActFrames = 0;
         }
-        
+
         emuActFrames++;
 
         // Render the previous frame as we work on the next one...
@@ -565,9 +578,9 @@ void DS4000_main(void)
         {
             backgroundRender = 0x80 | (emuTotFrames & 1);
         }
-        
+
         emuTotFrames++;
-        
+
         // ------------------------------------------------------------
         // Setup for possible frameksip - the DS-Lite is only able to
         // show every other frame while the DSi generally shows all
@@ -581,7 +594,7 @@ void DS4000_main(void)
         {
             display_frame = 1;
         }
-        
+
         // -----------------------------------------------------------------------
         // We only support PAL 50 frames as this is an Amstrad GX4000 from the UK
         // -----------------------------------------------------------------------
@@ -603,7 +616,7 @@ void DS4000_main(void)
         {
             if (myGlobalConfig.debugger == 1) break;   // If Full Speed, break out...
         }
-        
+
         if (render_snow) RenderSnow();
 
       // If the Z80 Debugger is enabled, call it
@@ -650,6 +663,7 @@ void DS4000_main(void)
                 }
                 else if (meta_key == MENU_CHOICE_LOAD_NEW)
                 {
+                    bInMainMenu = 1;
                     SoundPause();
                     BottomScreenOptions();
                     DS4000ChooseGame();
@@ -661,9 +675,11 @@ void DS4000_main(void)
                     }
                     BottomScreenKeyboard();
                     SoundUnPause();
+                    bInMainMenu = 0;
                }
                else if (meta_key == MENU_CHOICE_QUIT_EMU)
                {
+                    bInMainMenu = 1;
                     SoundPause();
                     BottomScreenOptions();
                     if (showMessage("DO YOU REALLY WANT TO", "QUIT THE EMULATOR ?") == ID_SHM_YES)
@@ -672,6 +688,7 @@ void DS4000_main(void)
                     }
                     BottomScreenKeyboard();
                     SoundUnPause();
+                    bInMainMenu = 0;
                }
               }
           } //  SCR_TOUCH
@@ -873,9 +890,6 @@ void useVRAM(void)
   vramSetBankI(VRAM_I_LCD);        // Not using this for video but 16K of faster RAM always useful!   Mapped at 0x068A0000 -
 }
 
-void TopScreenOptions(void)
-{
-}
 
 /*********************************************************************************
  * Init DS Emulator - setup VRAM banks and background screen rendering banks
@@ -890,9 +904,6 @@ void DS4000Init(void)
 
   //  Stop blending effect of intro
   REG_BLDCNT=0; REG_BLDCNT_SUB=0; REG_BLDY=0; REG_BLDY_SUB=0;
-
-  //  Render the top screen
-  TopScreenOptions();
 
   // Put up the options screen
   BottomScreenOptions();
@@ -1038,7 +1049,7 @@ void HandleBrightness(void)
 void RenderSnow(void)
 {
     static u32 seed = 0x12345678;
-    
+
     u8 *dst = (u8 *)0x06000000;
 
     for (int y = 0; y < 192; y++)
@@ -1059,7 +1070,7 @@ void RenderSnow(void)
 
                 // Dark-biased grayscale noise
                 u8 c = 252 + (seed & 3);
-                
+
                 pixels |= (u32)c << (p * 8);
             }
 
@@ -1071,7 +1082,7 @@ void RenderSnow(void)
 #define VCOUNT *((u16*)(0x4000006))
 ITCM_CODE void irqVBlank(void)
 {
-    if (file_size == 0)
+    if (file_size == 0 || bInMainMenu)
     {
         return;
     }
@@ -1158,7 +1169,7 @@ int main(int argc, char **argv)
      iprintf("Unable to initialize libfat!\n");
      return -1;
   }
-  
+
   render_snow = 0;
 
   lcdMainOnTop();
