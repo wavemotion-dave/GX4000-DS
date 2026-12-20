@@ -106,6 +106,8 @@ u16 mode1_scale          __attribute__((section(".dtcm"))) = 0;    // For the Mo
 u8  mode2_offset         __attribute__((section(".dtcm"))) = 0;    // For the Mode 2 PAN/SCAN handling - offset position (horizontal)
 u16 mode2_scale          __attribute__((section(".dtcm"))) = 0;    // For the Mode 2 PAN/SCAN handling - scale (horizontal)
 
+u32 lines_in_mode[4]     __attribute__((section(".dtcm"))) = {0};  // Counters for when we are in different Screen Modes (0, 1 or 2... 3 shouldn't be used)
+
 // -----------------------------------------------------------------------
 // Report whether the active CRTC uses CPC Plus video addressing. In our
 // case this is basically if we are using the 'NORMAL' CRTC driver...
@@ -321,8 +323,29 @@ static __attribute__((noinline)) u8 *plus_next_page(u32 ma_x, u32 raster_base)
     return RAM_Memory + ((((ma_x & 0x6000) << 1) | raster_base) & 0xF800);
 }
 
-// One scrolled word: win holds bytes line[o-2..o+1] (prev word in low half, current in high half).
-// D  = the byte-shifted word, Dp = the same stream one byte earlier (the 'prev' input for the pixel shift).
+// ---------------------------------------------------------------------------
+// CPC+ SSCR horizontal soft scroll helpers.
+//
+// The CPC+ can delay the picture horizontally by 0-15 Mode 2 pixels (SSCR
+// bits 0-3). We handle that in two steps: whole bytes are skipped by picking
+// a different 16-bit window out of a 32-bit 'win' register, and any leftover
+// sub-byte pixel shift is done on the decoded pixel bits before the table
+// lookup. We cannot shift the raw byte because the CPC interleaves the pixel
+// bits within each byte (see ink_spread0[]).
+//
+// PLUS_SCROLL_LOOP expects these locals to exist in the caller:
+//    x, words, win, dsh, vidBufDS, pixelPtr2K, offset, ma_x, plus_raster_base
+//
+//    win  - 32 bits holding bytes line[o-2..o+1]: the previous word in the low
+//           half and the current word in the high half.
+//    D    - the window shifted by whole bytes (dsh = 16: none, 8: one byte).
+//    Dp   - the same stream one byte earlier. Needed so the pixels that fall
+//           off the previous byte can be shifted into the current one.
+//    OUT  - expression (using D/Dp) giving the final 16 bits to render.
+//
+// Each output word produces two u32 writes: one per CPC byte, where each u32
+// is four DS pixels already converted to the current ink palette by TBL.
+// ---------------------------------------------------------------------------
 #define PLUS_SCROLL_LOOP(TBL, OUT)                                            \
     for (; x < words; x++)                                                    \
     {                                                                         \
@@ -337,6 +360,12 @@ static __attribute__((noinline)) u8 *plus_next_page(u32 ma_x, u32 raster_base)
         if (!offset) win = (u32)*(const u16*)(pixelPtr2K + 0x07FE) << 16;     \
     }
 
+// ---------------------------------------------------------------------------
+// Step to the next 16-bit word of CPC+ video memory. ma_x is the CRTC memory
+// address (15 bits). The CPC+ screen is built from 2K blocks (one per raster
+// line within a char row), so when the offset wraps past 2K we may have to
+// hop to a different page. plus_next_page() works out which one.
+// ---------------------------------------------------------------------------
 #define PLUS_NEXT_WORD()                                              \
     do {                                                              \
         ma_x = (ma_x + 2) & 0x7FFF;                                   \
@@ -344,7 +373,7 @@ static __attribute__((noinline)) u8 *plus_next_page(u32 ma_x, u32 raster_base)
         if (!offset && !(ma_x & 0x1FFF))                              \
             pixelPtr2K = plus_next_page(ma_x, plus_raster_base);      \
     } while (0)
-
+    
 // ------------------------------------------------------------------------------------
 // CPC+ split screen. Normal screens: evaluated at the end of the CRTC line in
 // crtc_render_screen_line() as always. 'Heavy' split screens (the game reprograms
@@ -381,9 +410,18 @@ ITCM_CODE void crtc_plus_split_late(void)
     if (crtc_uses_plus_addressing() && amstrad_asic_split_heavy()) crtc_plus_split_apply();
 }
 
-// -----------------------------------------------------------------------
-// Render the current CRTC scanline into the DS framebuffer.
-// -----------------------------------------------------------------------
+// ===========================================================================
+// crtc_render_screen_line()
+//
+// Called once per emulated CRTC scanline (so ~312 times per frame). It does
+// two jobs, in this order:
+//
+//   1. Advance all of the CRTC timing state (R52 raster interrupt, VSYNC,
+//      VLC/VCC counters, vertical adjust, start of a new frame).
+//   2. Draw this scanline into the DS framebuffer (if it is a visible one).
+//
+// Returns 1 when this scanline ends the DS frame (our 'vSync'), else 0.
+// ===========================================================================
 ITCM_CODE u8 crtc_render_screen_line(void)
 {
     u8 vSyncDS = 0;             // To inform caller if we are at DS VSync
@@ -391,9 +429,12 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     u8  local_uses_plus_addressing = crtc_uses_plus_addressing();
     u8 live_vscroll = amstrad_asic_vscroll();
     u8 plus_vertical_scroll = live_vscroll ? plus_vscroll_latched : 0;
+
+    // -----------------------------------------------------------------------
     // SSCR horizontal delay may be changed during the frame (for split-screen
     // effects), so sample it for each rendered scanline. Keep vertical scroll
     // frame-latched as before.
+    // -----------------------------------------------------------------------
     u8 plus_sscr_line = amstrad_asic_sscr();
     u8 plus_horizontal_scroll = plus_sscr_line & 0x0F;
     adjust_just_started = 0;
@@ -511,6 +552,12 @@ ITCM_CODE u8 crtc_render_screen_line(void)
         vSyncDS = 1;            // Inform caller of frame end - our DS 'vSync' if you will...
     }
 
+    // -----------------------------------------------------------------------
+    // Pick the destination for this scanline in the DS video RAM. Each DS
+    // line is 512 bytes apart. On a DSi (without frame skip) we draw into one
+    // of two ping-pong buffers so we are never drawing into the buffer that is
+    // being displayed. Otherwise we draw straight into VRAM.
+    // -----------------------------------------------------------------------
     if (isDSiMode() && !myConfig.frameSkip)
     {
         vidBufDS = (u32*)(((u32)(emuTotFrames & 1) ? PING_A:PING_B) + (current_ds_line * 512));
@@ -520,17 +567,28 @@ ITCM_CODE u8 crtc_render_screen_line(void)
         vidBufDS = (u32*)(0x06000000 + (current_ds_line * 512));
     }
 
-    // Poor man horizontal scroll...
+    // ------------------------------------------------------------------------
+    // This is a poor-mans horizontal sync "scroll trick". Some CPC games
+    // will modify the HSync width to produce smoother scrolling horizontal
+    // effects... we do a very simplified version of that by shifting 4 pixels
+    // when we are 'odd' and normal display when we are 'even'. Games like
+    // Super Edge Grinder will now scroll reasonably smoothly...
+    // ------------------------------------------------------------------------
     if (CRTC[3] & 1) vidBufDS++;
 
     u32 border_color_local = border_color;
     u8  b32K_Mode_local = b32K_Mode;
+
+    // -----------------------------------------------------------------------
+    // CPC+ vertical scroll bookkeeping.
+    //
+    // Scrolled raster E = VLC + SSCR. Once E runs past the end of a char (E > R9) this scanline shows the
+    // NEXT char row, so ma_row carries on by one row for those 'tail' lines. This is decided per scanline
+    // from the SSCR value in force right now - if a game changes SSCR part-way through a char row (raster
+    // bands, a split) the carry is added or taken away again, so the lines never end up on the wrong row.
+    // -----------------------------------------------------------------------
     if (local_uses_plus_addressing)
     {
-        // Scrolled raster E = VLC + SSCR. Once E runs past the end of a char (E > R9) this scanline shows the
-        // NEXT char row, so ma_row carries on by one row for those 'tail' lines. This is decided per scanline
-        // from the SSCR value in force right now - if a game changes SSCR part-way through a char row (raster
-        // bands, a split) the carry is added or taken away again, so the lines never end up on the wrong row.
         if (VLC == 0) {plus_row_advanced = 0; plus_row_locked = 0;}
 
         if ((VLC + plus_vertical_scroll) > CRTC[9])
@@ -549,17 +607,38 @@ ITCM_CODE u8 crtc_render_screen_line(void)
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Remember where this line starts - the CPC+ hardware sprites are drawn
+    // over the finished line later (see amstrad_render_sprites() below).
+    // -----------------------------------------------------------------------
     u8 *spriteLine = (u8 *)vidBufDS;
+
+    // -----------------------------------------------------------------------
+    // Only draw if we are on the DS screen (it is configured for 256 lines
+    // max) and the frame is not being skipped. Lines above 0 (negative
+    // current_ds_line) are not visible, but the CRTC timing above still ran.
+    // -----------------------------------------------------------------------
     if ((current_ds_line & 0xFFFFFF00) == 0)
     {
         if (display_frame)
         {
             u32 ma_x = ma_row & 0x7FFF;
             u32 plus_raster_base = ((VLC + plus_vertical_scroll) & 7) << 11;
+
             if (DISPEN)
             {
-                u8 *pixelPtr2K;
-                u32 offset;
+                u8 *pixelPtr2K;     // Start of the 2K block holding this raster line of the char row
+                u32 offset;         // Byte offset of the first pixel word within that block
+
+                // -------------------------------------------------------------
+                // Work out where in CPC RAM this scanline's pixels live. The
+                // CPC screen is not linear: each of the 8 raster lines in a
+                // char row lives in its own 2K block (0x0000, 0x0800, ...).
+                // The three CRTC drivers find the data differently:
+                //   - Plus:      mapped through the ASIC (crtc_map_plus_video_address)
+                //   - Advanced:  ma_row already includes R12/R13
+                //   - Forgiving: derived from the raster count and R1
+                // -------------------------------------------------------------
                 if (local_uses_plus_addressing)
                 {
                     pixelPtr2K = cpc_ScreenPage + (((VLC + plus_vertical_scroll) & 7) * 2048);
@@ -578,6 +657,10 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                     offset += r12_screen_offset;      // As defined in R12/R13 - offset is in WORDs (2 bytes)
                 }
 
+                // -------------------------------------------------------------
+                // Non-Plus: handle the 32K CRTC mode (wrap into the next 16K
+                // block) and keep the offset inside the legal window.
+                // -------------------------------------------------------------
                 if (!local_uses_plus_addressing)
                 {
                     if (((offset & 0x0FFF) >= 0x0800) && b32K_Mode_local)
@@ -585,19 +668,47 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                     offset &= 0x47FF;
                 }
 
+                // -------------------------------------------------------------
+                // Select the pixel mode from the Gate Array RMR register and
+                // make sure its pre-inked lookup table is up to date. Tables
+                // are rebuilt lazily, only when a line actually uses a mode
+                // whose inks have changed (see inks_stale_modes).
+                // -------------------------------------------------------------
                 u8 mode = RMR & 0x03;
+                lines_in_mode[mode]++;  // Keep track for debugger...
+
                 if (inks_stale_modes & (1 << mode))
                 {
                     compute_pre_inked(mode);
                     inks_stale_modes &= ~(1 << mode);
                 }
 
+                // =============================================================
+                // The drawing loops. Every mode does the same basic thing:
+                // read one 16-bit word (two CPC bytes) of video memory and
+                // turn each byte into one u32 of four DS pixels with a single
+                // table lookup. The tables (pre_inked_modeX) already have the
+                // current ink colours baked in, so there is no per-pixel work.
+                //
+                //   Mode 0: 1 byte = 2 CPC pixels, each doubled  -> 4 DS pixels
+                //   Mode 1: 1 byte = 4 CPC pixels                -> 4 DS pixels
+                //   Mode 2: 1 byte = 8 CPC pixels, squeezed to 4 -> 4 DS pixels
+                //
+                // CRTC[1] (R1) is the number of word pairs displayed. Any
+                // remainder up to 48 words is filled with border colour so the
+                // line is always fully written.
+                // =============================================================
                 if (mode == 0x00) // Mode 0 (160x256)
                 {
                     last_frame_crtc1 = CRTC[1];
                     if (local_uses_plus_addressing)
                     {
                         int x = 0;
+
+                        // -----------------------------------------------------
+                        // SSCR bit 7: extend the border by one character at
+                        // the left, so the first word is blanked.
+                        // -----------------------------------------------------
                         if (plus_sscr_line & 0x80)
                         {
                             *vidBufDS++ = border_color_local;
@@ -608,6 +719,14 @@ ITCM_CODE u8 crtc_render_screen_line(void)
 
                         if (plus_horizontal_scroll)
                         {
+                            // -------------------------------------------------
+                            // Soft scrolled line. Mode 0 has 2 pixels per byte,
+                            // so SSCR units (Mode 2 pixels) are divided by 4:
+                            //   sp bit 1 -> shift by a whole byte (dsh)
+                            //   sp bit 0 -> shift by one pixel, re-packing the
+                            //               interleaved bits by hand using the
+                            //               previous byte (Dp) for the carry-in
+                            // -------------------------------------------------
                             const int  words = CRTC[1];
                             const u32 *tbl   = pre_inked_mode0;
                             u32 sp  = (plus_horizontal_scroll >> 2) & 3u;
@@ -619,6 +738,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                         }
                         else
                         {
+                            // Unscrolled Plus line - the fast path.
                             for (; x < CRTC[1]; x++)
                             {
                                 uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
@@ -630,6 +750,11 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                     }
                     else
                     {
+                        // -----------------------------------------------------
+                        // Standard CPC line. The offset steps by 2 bytes and
+                        // wraps within the 2K block (0x47FF mask). In 32K mode
+                        // we also hop to the other 16K bank at each 4K boundary.
+                        // -----------------------------------------------------
                         for (int x=0; x<CRTC[1]; x++)
                         {
                             uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
@@ -641,6 +766,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                         }
                     }
 
+                    // Fill whatever is left of the line with border colour
                     for (u16 i=CRTC[1]; i<48;i++)
                     {
                         *vidBufDS++ = border_color_local;
@@ -654,6 +780,8 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                     if (local_uses_plus_addressing)
                     {
                         int x = 0;
+
+                        // SSCR bit 7: blank the first character (see Mode 0)
                         if (plus_sscr_line & 0x80)
                         {
                             *vidBufDS++ = border_color_local;
@@ -664,6 +792,18 @@ ITCM_CODE u8 crtc_render_screen_line(void)
 
                         if (plus_horizontal_scroll)
                         {
+                            // -------------------------------------------------
+                            // Soft scrolled line. Mode 1 has 4 pixels per byte
+                            // so SSCR units are divided by 2 (0-7 pixels):
+                            //   sp bit 2   -> shift by a whole byte (dsh)
+                            //   sp bits 0-1 (k) -> shift by 1-3 pixels within
+                            //               the byte. Each pixel is a bit in
+                            //               the high nibble and a bit in the
+                            //               low nibble, so the mask m picks the
+                            //               pixels that stay in this byte and
+                            //               nm the ones that come in from the
+                            //               previous byte (Dp).
+                            // -------------------------------------------------
                             const int  words = CRTC[1];
                             const u32 *tbl   = pre_inked_mode1;
                             u32 sp  = (plus_horizontal_scroll >> 1) & 7u;
@@ -682,6 +822,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                         }
                         else
                         {
+                            // Unscrolled Plus line - the fast path.
                             for (; x < CRTC[1]; x++)
                             {
                                 uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
@@ -693,6 +834,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                     }
                     else
                     {
+                        // Standard CPC line (same addressing rules as Mode 0)
                         for (int x=0; x<(CRTC[1]); x++)
                         {
                             uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
@@ -704,6 +846,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                         }
                     }
 
+                    // Fill whatever is left of the line with border colour
                     for (u16 i=CRTC[1]; i<48;i++)
                     {
                         *vidBufDS++ = border_color_local;
@@ -712,11 +855,20 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                 }
                 else if (mode == 0x02) // Mode 2 (640x256)
                 {
+                    // -----------------------------------------------------
+                    // Mode 2 is 640 pixels wide but the DS line is much
+                    // narrower, so pre_inked_mode2c squeezes each byte of 8
+                    // pixels down to 4 DS pixels. The line is limited to 48
+                    // words so we never write past the end of the DS line.
+                    // Note: there is no soft scroll support in Mode 2 yet.
+                    // -----------------------------------------------------
                     last_frame_mode2++;
                     u8 limit = (CRTC[1] <= 48) ? CRTC[1] : 48;
                     if (local_uses_plus_addressing)
                     {
                         int x = 0;
+
+                        // SSCR bit 7: blank the first character (see Mode 0)
                         if (plus_sscr_line & 0x80)
                         {
                             *vidBufDS++ = border_color_local;
@@ -735,6 +887,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                     }
                     else
                     {
+                        // Standard CPC line (same addressing rules as Mode 0)
                         for (int x=0; x<limit; x++)
                         {
                             uint16_t pixel16 = *((uint16_t*)(&pixelPtr2K[offset]));
@@ -746,6 +899,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                         }
                     }
 
+                    // Fill whatever is left of the line with border colour
                     for (int x=limit; x<48; x++)
                     {
                         *vidBufDS++ = border_color_local;
@@ -754,11 +908,16 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                 }
                 else
                 {
+                    // Mode 3 (undocumented) is not drawn. Just count it so the debugger can show it.
                     DY++;
                 }
             }
             else // Display not enabled - render border
             {
+                // -------------------------------------------------------------
+                // Outside the CRTC's displayed area (top/bottom border, or
+                // blanked by R6). A DSi line is wider so we fill more words.
+                // -------------------------------------------------------------
                 for (int x=0; x<(isDSiMode() ? 64:50); x++)
                 {
                     *vidBufDS++ = border_color_local;
@@ -768,6 +927,10 @@ ITCM_CODE u8 crtc_render_screen_line(void)
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Vertical total adjust: R5 extra lines can keep the display on a little
+    // longer (FORGIVING driver). Count them down and then turn the display off.
+    // -----------------------------------------------------------------------
     if (display_disable_in)
     {
         if (--display_disable_in == 0)
@@ -776,6 +939,10 @@ ITCM_CODE u8 crtc_render_screen_line(void)
         }
     }
 
+    // -----------------------------------------------------------------------
+    // CPC+ hardware sprites are composited on top of the line we just drew.
+    // Only done for lines that are actually on the DS screen.
+    // -----------------------------------------------------------------------
     if (local_uses_plus_addressing && current_ds_line >= 0 && current_ds_line < 256)
     {
         if (display_frame)
@@ -784,16 +951,26 @@ ITCM_CODE u8 crtc_render_screen_line(void)
         }
     }
 
+    // -----------------------------------------------------------------------
+    // End of line housekeeping for CPC+ addressing.
+    //
+    // End of the CRTC char row: if ma_row has not already carried on to the next row (for scrolled tail
+    // lines) move it on now, ready for the next row. Then apply any split-screen address change
+    // (heavy-split screens are deferred to crtc_plus_split_late() instead).
+    // -----------------------------------------------------------------------
     if (local_uses_plus_addressing)
     {
-        // End of the CRTC char row: if ma_row has not already carried on to the next row (for scrolled tail
-        // lines) move it on now, ready for the next row.
         if (VLC >= CRTC[9] && !plus_row_advanced && CRTC[1] <= CRTC[0]) ma_row += prev_r1_step;
 
         plus_split_vscroll = plus_vertical_scroll;
         if (!amstrad_asic_split_heavy()) crtc_plus_split_apply();   // original timing for everything but heavy-split screens
     }
 
+    // -----------------------------------------------------------------------
+    // Screen geometry tracking. These counters feed the overscan / early-top
+    // detection in crtc_start_vsync() that decides where the picture sits on
+    // the DS LCD. Finally step to the next DS line.
+    // -----------------------------------------------------------------------
     if (DISPEN && (displayed_lines < 1000)) displayed_lines++;
     if (displayed_lines > OVERSCAN_LINES) tall_screen = 1;
     if ((displayed_lines == FULL_HEIGHT_LINES) && (screen_start >= 32) && (screen_start < VSYNC_TO_TOP_LINES)) early_top = screen_start;
@@ -890,6 +1067,8 @@ void crtc_reset(void)
     adjust_just_started = early_top = early_hold = 0;
     screen_start = 0;
     r0_trick_hold = 0;
+    
+    memset(lines_in_mode, 0x00, sizeof(lines_in_mode));
 
     CRTC[0]  = 63;
     CRTC[1]  = 40;

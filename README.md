@@ -120,6 +120,13 @@ for a given game.  Some games you may want to map one button to PAN UP and anoth
 and keep the central part of the game visible on the main display. Experiment and you should be able
 to find combinations that allow a great many Amstrad CPC games to play well enough to enjoy!
 
+Amstrad CPC Converted Games :
+-----------------------
+A huge number of Amstrad CPC games that originally came on tape or disk have been converted to .CPR format for play on the GX4000. 
+For many of these games, the intros have been hacked so that a keyboard is not required. If the game asks you a Yes/No question, 
+usually the response to those are with Button 1/2.  B1 (the NDS A button by default) is usually Yes and B2 (the NDS B button by default)
+is usually No. Some other games use the D-PAD directions are inputs. It should be fairly obvious... usually.
+
 Known Issues :
 -----------------------
 * Sonic GX has some glitches - mainly in the title screen due to the numerous split-screen techniques used for the parallax scrolling. My emulator timing is not perfect... but the game is playable.

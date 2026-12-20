@@ -110,8 +110,6 @@ u16 keyCoresp[MAX_KEY_OPTIONS] __attribute__((section(".dtcm"))) = {
     META_KBD_PAN_DN     // 8
 };
 
-static char tmp[64];    // For various sprintf() calls
-
 // ------------------------------------------------------------
 // Utility function to pause the sound...
 // ------------------------------------------------------------
@@ -333,7 +331,8 @@ int getMemFree() { // returns the amount of free memory in bytes
 
 void ShowDebugZ80(void)
 {
-    u8 idx=2;
+    u8 idx=1;
+    char tmp[40];
 
     if (myGlobalConfig.debugger == 3)
     {
@@ -351,22 +350,16 @@ void ShowDebugZ80(void)
         DSPrint(0,idx++,7, tmp);
         sprintf(tmp, "I  %02X  %02X R %02X", CPU.I, CPU.IFF, (CPU.R & 0x7F) | CPU.R_HighBit);
         DSPrint(0,idx++,7, tmp);
-        sprintf(tmp, "RMR %02X   MMR %02X", RMR, MMR);
+        sprintf(tmp, "RMR %02X MM %02X U%02X", RMR, MMR, UROM);
         DSPrint(0,idx++,7, tmp);
-        sprintf(tmp, "PRT A=%02X B=%02X C=%02X", portA, portB, portC);
+        sprintf(tmp, "PRT %02X %02X %02X", portA, portB, portC);
         DSPrint(0,idx++,7, tmp);
-        sprintf(tmp, "HALTC %-8lu", CPU.HaltCounter);
+        sprintf(tmp, "HLT %-8lu", CPU.HaltCounter);
         DSPrint(0,idx++,7, tmp);
 
         idx++;
-
-        sprintf(tmp, "AY %02X %02X %02X %02X", myAY.ayRegs[0], myAY.ayRegs[1], myAY.ayRegs[2], myAY.ayRegs[3]);
-        DSPrint(0,idx++,7, tmp);
-        sprintf(tmp, "AY %02X %02X %02X %02X", myAY.ayRegs[4], myAY.ayRegs[5], myAY.ayRegs[6], myAY.ayRegs[7]);
-        DSPrint(0,idx++,7, tmp);
-        sprintf(tmp, "AY %02X %02X %02X %02X", myAY.ayRegs[8], myAY.ayRegs[9], myAY.ayRegs[10], myAY.ayRegs[11]);
-        DSPrint(0,idx++,7, tmp);
-        sprintf(tmp, "AY %02X %02X %02X %02X", myAY.ayRegs[12], myAY.ayRegs[13], myAY.ayRegs[14], myAY.ayRegs[15]);
+        
+        sprintf(tmp, "AY %02X %02X %02X %02X", myAY.ayRegs[7], myAY.ayRegs[8], myAY.ayRegs[9], myAY.ayRegs[10]);
         DSPrint(0,idx++,7, tmp);
 
         idx++;
@@ -375,9 +368,20 @@ void ShowDebugZ80(void)
         sprintf(tmp, "CRT %02X %02X %02X %02X", CRTC[4],  CRTC[5],  CRTC[6],  CRTC[7]);  DSPrint(0,idx++, 7, tmp);
         sprintf(tmp, "CRT %02X %02X %02X %02X", CRTC[8],  CRTC[9],  CRTC[10], CRTC[11]); DSPrint(0,idx++, 7, tmp);
         sprintf(tmp, "CRT %02X %02X %02X %02X", CRTC[12], CRTC[13], CRTC[14], CRTC[15]); DSPrint(0,idx++, 7, tmp);
-
+        
+        idx++;
+        
+        sprintf(tmp, "M0  %-8lu", lines_in_mode[0]);
+        DSPrint(0,idx++,7, tmp);
+        sprintf(tmp, "M1  %-8lu", lines_in_mode[1]);
+        DSPrint(0,idx++,7, tmp);
+        sprintf(tmp, "M2  %-8lu", lines_in_mode[2]);
+        DSPrint(0,idx++,7, tmp);
+        sprintf(tmp, "PLUS ASIC  %d", plus_asic_unlocked);
+        DSPrint(0,idx++,7, tmp);
+        
         // Put out the debug registers...
-        idx = 2;
+        idx = 1;
         for (u8 i=0; i<16; i++)
         {
             sprintf(tmp, "D%X %-7lu %04X", i, debug[i], (u16)debug[i]); DSPrint(17,idx++, 7, tmp);
@@ -391,7 +395,7 @@ void ShowDebugZ80(void)
         for (u8 i=0; i<4; i++)
         {
             sprintf(tmp, "D%d %-7ld %04lX  D%d %-7ld %04lX", i, (s32)debug[i], (debug[i] < 0xFFFF ? debug[i]:0xFFFF), 4+i, (s32)debug[4+i], (debug[4+i] < 0xFFFF ? debug[4+i]:0xFFFF));
-            DSPrint(0,idx++,0, tmp);
+            DSPrint(0, idx++, 0, tmp);
         }
     }
     idx++;
@@ -655,11 +659,13 @@ void DS4000_main(void)
                 // If the special menu key indicates we should show the choice menu, do so here...
                 if (meta_key == MENU_CHOICE_CONFIG)
                 {
+                    bInMainMenu = 1;
                     SoundPause();
                     BottomScreenOptions();
                     DS4000GameOptions(false);
                     BottomScreenKeyboard();
                     SoundUnPause();
+                    bInMainMenu = 0;
                 }
                 else if (meta_key == MENU_CHOICE_LOAD_NEW)
                 {

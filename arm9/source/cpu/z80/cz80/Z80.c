@@ -377,6 +377,7 @@ void ResetZ80(Z80 *R)
   CPU.TrapBadOps = 1;
   CPU.IAutoReset = 1;
   CPU.TStates    = 0;
+  CPU.HaltCounter= 0;
 
   JumpZ80(CPU.PC.W);
 }

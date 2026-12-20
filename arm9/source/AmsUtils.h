@@ -129,6 +129,8 @@ extern u8 render_snow;
 
 extern u8 CPC_palette[32 * 3];
 
+extern u32 lines_in_mode[4];
+
 extern void LoadConfig(void);
 extern void LoadFavorites(void);
 extern u8   showMessage(char *szCh1, char *szCh2);

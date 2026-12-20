@@ -901,10 +901,13 @@ void compute_pre_inked(u8 mode)
             }
         }
     }
-    else if (mode == 2) // Mode 2: eight 1-bit pixels, OR'd in pairs into 4 output pixels
+    else if (mode == 2) // Mode 2: eight 1-bit pixels, decimated to the odd pixels (1,3,5,7) -> 4 output pixels
     {
         const u32 i0 = (u8)INK[0], i1 = (u8)INK[1];
-        const u32 v[4] = { i0, i0 | i1, i0 | i1, i1 };
+
+        // Index is the 2-bit pair (left pixel in bit 1, right/odd pixel in bit 0).
+        // Only the odd (right) pixel of each pair is kept.
+        const u32 v[4] = { i0, i1, i0, i1 };
 
         u32 nh[16];
         for (u32 n = 0; n < 16; n++)
