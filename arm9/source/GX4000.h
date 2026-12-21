@@ -34,10 +34,6 @@ extern u32 last_frame_mode2;
 extern u8 last_frame_crtc1;
 extern int8 currentBrightness;
 extern u8 backgroundRender;
-extern u8  mode2_offset;
-extern u16 mode2_scale;
-extern u8  mode1_offset;
-extern u16 mode1_scale;
 extern u8  max_offset_y;
 
 // These are the various special icons/menu operations
@@ -59,22 +55,26 @@ extern u8  max_offset_y;
 #define JST_FIRE1           0x0010
 #define JST_FIRE2           0x0020
 
-// -----------------------------------------------------------------------------------
-// And these are meta keys for mapping NDS keys to keyboard keys (many of the computer
-// games don't use joystick inputs and so need to map to keyboard keys...)
-// -----------------------------------------------------------------------------------
+// -----------------------------------------------------------------------------
+// And these are meta keys for mapping NDS keys to special GX-4000 keys like
+// pause or to pan the screen up/down. We also provide for 4 keyboard keys that
+// would not be present on a real GX-4000 but there are a few .CPR conversions
+// that still require some basic keyboard press to get the game started...
+// -----------------------------------------------------------------------------
 #define META_KBD_PAUSE      0xF001
 #define META_KBD_PAN_UP     0xF002
 #define META_KBD_PAN_DN     0xF003
+#define META_KBD_0          0xF004
+#define META_KBD_1          0xF005
+#define META_KBD_2          0xF006
+#define META_KBD_S          0xF007
 
-#define MAX_KEY_OPTIONS     9
+#define MAX_KEY_OPTIONS     13
 
 #define WAITVBL swiWaitForVBlank(); swiWaitForVBlank(); swiWaitForVBlank(); swiWaitForVBlank(); swiWaitForVBlank();
 
 extern u8 CRTC[];
 extern u8 CRT_Idx;
-
-extern u32 scanline_count;
 
 extern u8 MMR;
 extern u8 RMR;
@@ -111,8 +111,6 @@ extern u32 raster_counter;
 extern u8  vSyncSeen;
 extern u8  display_disable_in;
 
-extern u8 kbd_keys_pressed;
-extern u8 kbd_keys[12];
 extern u16 emuFps;
 extern u16 emuActFrames;
 extern u16 timingFrames;
@@ -131,7 +129,7 @@ extern u16 lines_since_flyback;
 extern u8  crtc_frames;
 extern u8  rupture_hold;
 extern u8  flip_pending;
-extern u16 displayed_lines;
+extern u16 displayed_lines, last_displayed_lines;
 extern u8  adjust_just_started;
 extern u16 screen_start;
 extern u8  early_top;

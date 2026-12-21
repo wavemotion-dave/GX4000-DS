@@ -29,7 +29,7 @@ Features :
 * Emulates the Amstrad GX-4000 with Plus ASIC capabilities
 * Emulates a built-in 128K of RAM (normal GX-4000 is 64K but this lets you play a few more homebrew conversions)
 * Loads standard .CPR cartridge files up to 512K
-* Emulates CRTC Type 3 roughly - with provisions to handle split screen, rupture, smooth vertical scroll and a reasonable facsimile of smooth horizontal scroll.
+* Emulates CRTC Type 3 of the Plus ASIC - with provisions to handle split screen, rupture, smooth vertical scroll and a reasonable facsimile of smooth horizontal scroll.
 * Full button mapping - supporting all 3 possible joystick buttons of the Amstrad as well as mapping buttons to keyboard keys.
 
 

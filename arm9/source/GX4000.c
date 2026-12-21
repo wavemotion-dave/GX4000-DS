@@ -50,6 +50,7 @@ u16 slide_dampen  __attribute__((section(".dtcm"))) = 0;
 u8 offset_allowed __attribute__((section(".dtcm"))) = 1;
 u8 pause_pressed  __attribute__((section(".dtcm"))) = 0;
 u8 bInMainMenu    __attribute__((section(".dtcm"))) = 0;
+u8 kbd_key        __attribute__((section(".dtcm"))) = 0;
 
 // --------------------------------------------------
 // A few housekeeping vars to help with emulation...
@@ -107,7 +108,11 @@ u16 keyCoresp[MAX_KEY_OPTIONS] __attribute__((section(".dtcm"))) = {
 
     META_KBD_PAUSE,     // 6
     META_KBD_PAN_UP,    // 7
-    META_KBD_PAN_DN     // 8
+    META_KBD_PAN_DN,    // 8
+    META_KBD_0,         // 9
+    META_KBD_1,         // 10
+    META_KBD_2,         // 11
+    META_KBD_S,         // 12
 };
 
 // ------------------------------------------------------------
@@ -131,26 +136,23 @@ void SoundUnPause(void)
 // We were using the normal ARM7 sound core but it sounded "scratchy" and so with the help
 // of FluBBa, we've swiched over to the maxmod sound core which performs much better.
 // --------------------------------------------------------------------------------------------
-#define sample_rate         (30700*2)  // To roughly match how many samples (4x per scanline x 312 scanlines x 50 frames). Undershoot slightly.
-#define buffer_size         (512+16)   // Enough buffer that we don't have to fill it too often. Must be multiple of 16.
+#define SAMPLE_RATE         (30700*2)  // To roughly match how many samples (4x per scanline x 312 scanlines x 50 frames). Undershoot slightly.
+#define BUFFER_SIZE         (512+16)   // Enough MaxMod buffer that we don't have to fill it too often. Must be multiple of 16.
+#define WAVE_DIRECT_BUF_SIZE 2047      // The processDirectAudio() routine accumulates samples here.
 
-mm_ds_system sys   __attribute__((section(".dtcm")));
-mm_stream myStream __attribute__((section(".dtcm")));
-
-#define WAVE_DIRECT_BUF_SIZE 2047
-u32 mixer_read      __attribute__((section(".dtcm"))) = 0;
-u32 mixer_write     __attribute__((section(".dtcm"))) = 0;
-s16 mixer[WAVE_DIRECT_BUF_SIZE+1] __attribute__((section(".dtcm"))) = {0};
-
+mm_ds_system sys                    __attribute__((section(".dtcm")));
+mm_stream myStream                  __attribute__((section(".dtcm")));
+u32 mixer_read                      __attribute__((section(".dtcm"))) = 0;
+u32 mixer_write                     __attribute__((section(".dtcm"))) = 0;
+s16 mixer[WAVE_DIRECT_BUF_SIZE+1]   __attribute__((section(".dtcm"))) = {0};
+s16 last_sample                     __attribute__((section(".dtcm"))) = 0;
+int breather                        __attribute__((section(".dtcm"))) = 0;
 
 // -------------------------------------------------------------------------------------------
 // maxmod will call this routine when the buffer is half-empty and requests that
 // we fill the sound buffer with more samples. They will request 'len' samples and
 // we will fill exactly that many. If the sound is paused, we fill with 'mute' samples.
 // -------------------------------------------------------------------------------------------
-s16 last_sample __attribute__((section(".dtcm"))) = 0;
-int breather    __attribute__((section(".dtcm"))) = 0;
-
 ITCM_CODE mm_word OurSoundMixer(mm_word len, mm_addr dest, mm_stream_formats format)
 {
     s16 *p = (s16*)dest;
@@ -192,26 +194,28 @@ ITCM_CODE void processDirectAudio(void)
     s16 mixbufAY[2] __attribute__((aligned(4)));
     ay38910Mixer(2, mixbufAY, &myAY);
 
-    if (breather) return;
+    if (breather) return; // We do this after the AY conversion to keep audio timing right...
 
     u32 wr = mixer_write;
-    if (((mixer_read - wr - 1) & WAVE_DIRECT_BUF_SIZE) < 2)   // fewer than 2 free slots
+    if (((mixer_read - wr - 1) & WAVE_DIRECT_BUF_SIZE) < 2)   // Fewer than 2 free slots?
     {
-        breather = 1024;
-        return;
+        breather = 1024;    // Let the audio interrupt drain the buffer a bit...
     }
-    *(u32*)&mixer[wr] = *(u32*)mixbufAY;                  // one word store for both samples
-    mixer_write = (wr + 2) & WAVE_DIRECT_BUF_SIZE;
+    else
+    {
+        *(u32*)&mixer[wr] = *(u32*)mixbufAY;              // One word store for both samples
+        mixer_write = (wr + 2) & WAVE_DIRECT_BUF_SIZE;    // Advance write index by 2 samples
+    }
 }
 
 // -----------------------------------------------------------------------
 // Setup the maxmod audio stream - this will be a 16-bit Stereo PCM
-// output at ~30KHz which sounds about right for the Amstrad CPC AY chip.
+// output at ~60KHz which sounds about right for the Amstrad CPC AY chip.
 // -----------------------------------------------------------------------
 void setupStream(void)
 {
   //----------------------------------------------------------------
-  //  initialize maxmod with our small 4-effect soundbank
+  //  initialize maxmod with our small 3-effect soundbank
   //----------------------------------------------------------------
   mmInitDefaultMem((mm_addr)soundbank_bin);
 
@@ -222,8 +226,8 @@ void setupStream(void)
   //----------------------------------------------------------------
   //  open stream
   //----------------------------------------------------------------
-  myStream.sampling_rate  = sample_rate;            // sample_rate for the CPC to match the AY/Beeper drivers
-  myStream.buffer_length  = buffer_size;            // buffer length = (512+16)
+  myStream.sampling_rate  = SAMPLE_RATE;            // SAMPLE_RATE for the CPC to match the AY/Beeper drivers
+  myStream.buffer_length  = BUFFER_SIZE;            // buffer length = (512+16)
   myStream.callback       = OurSoundMixer;          // set callback function
   myStream.format         = MM_STREAM_16BIT_MONO;   // format = mono 16-bit
   myStream.timer          = MM_TIMER0;              // use hardware timer 0
@@ -286,14 +290,14 @@ void ResetAmstrad(void)
   amstrad_reset();                      // Reset the Amstrad memory - will load .dsk or .sna
 
   // -----------------------------------------------------------
-  // Timer 1 is used to time frame-to-frame of actual emulation
+  // Timer 1 is used to time once per second events
   // -----------------------------------------------------------
   TIMER1_CR = 0;
   TIMER1_DATA=0;
   TIMER1_CR=TIMER_ENABLE  | TIMER_DIV_1024;
 
   // -----------------------------------------------------------
-  // Timer 2 is used to time once per second events
+  // Timer 2 is used to time frame-to-frame of actual emulation
   // -----------------------------------------------------------
   TIMER2_CR=0;
   TIMER2_DATA=0;
@@ -358,7 +362,7 @@ void ShowDebugZ80(void)
         DSPrint(0,idx++,7, tmp);
 
         idx++;
-        
+
         sprintf(tmp, "AY %02X %02X %02X %02X", myAY.ayRegs[7], myAY.ayRegs[8], myAY.ayRegs[9], myAY.ayRegs[10]);
         DSPrint(0,idx++,7, tmp);
 
@@ -368,9 +372,9 @@ void ShowDebugZ80(void)
         sprintf(tmp, "CRT %02X %02X %02X %02X", CRTC[4],  CRTC[5],  CRTC[6],  CRTC[7]);  DSPrint(0,idx++, 7, tmp);
         sprintf(tmp, "CRT %02X %02X %02X %02X", CRTC[8],  CRTC[9],  CRTC[10], CRTC[11]); DSPrint(0,idx++, 7, tmp);
         sprintf(tmp, "CRT %02X %02X %02X %02X", CRTC[12], CRTC[13], CRTC[14], CRTC[15]); DSPrint(0,idx++, 7, tmp);
-        
+
         idx++;
-        
+
         sprintf(tmp, "M0  %-8lu", lines_in_mode[0]);
         DSPrint(0,idx++,7, tmp);
         sprintf(tmp, "M1  %-8lu", lines_in_mode[1]);
@@ -379,7 +383,9 @@ void ShowDebugZ80(void)
         DSPrint(0,idx++,7, tmp);
         sprintf(tmp, "PLUS ASIC  %d", plus_asic_unlocked);
         DSPrint(0,idx++,7, tmp);
-        
+        sprintf(tmp, "FREE MEM:  %d", getMemFree());
+        DSPrint(0,idx++,7, tmp);        
+
         // Put out the debug registers...
         idx = 1;
         for (u8 i=0; i<16; i++)
@@ -388,6 +394,11 @@ void ShowDebugZ80(void)
         }
         sprintf(tmp, "DX %-9lu", DX); DSPrint(17,idx++, 7, tmp);
         sprintf(tmp, "DY %-9lu", DY); DSPrint(17,idx++, 7, tmp);
+
+        idx++;
+        sprintf(tmp, "XY OFF: %3d/%3d", myConfig.offsetX, myConfig.offsetY); DSPrint(17,idx++, 7, tmp);
+        sprintf(tmp, "XY SCA: %d/%d", myConfig.scaleX, myConfig.scaleY); DSPrint(17,idx++, 7, tmp);
+        sprintf(tmp, "VLINES: %3d", last_displayed_lines); DSPrint(17,idx++, 7, tmp);
     }
     else
     {
@@ -408,7 +419,7 @@ void ShowDebugZ80(void)
 // ------------------------------------------------------------
 void DisplayStatusLine(bool bForce)
 {
-
+    // No use for this... yet
 }
 
 // ---------------------------------------------------------------------------------
@@ -531,17 +542,18 @@ void DS4000_main(void)
             mode1_frames = 0;
         }
 
-        if ((mode1_scale == 0) && (mode2_scale == 0))
+        // ---------------------------------------------------------------------
+        // Based on the width of the most recent scanlines, take our best guess
+        // as to how we should scale the screen so we utilize the LCD better.
+        // ---------------------------------------------------------------------
+        if (myConfig.autoSize)
         {
-            if (myConfig.autoSize)
-            {
-                     if (last_frame_crtc1 <= 24)  asm("nop");
-                else if (last_frame_crtc1 <= 34)  myConfig.scaleX = 320;
-                else if (last_frame_crtc1 <= 37)  myConfig.scaleX = 288;
-                else if (last_frame_crtc1 <= 41)  myConfig.scaleX = 256;
-                else if (last_frame_crtc1 <= 43)  myConfig.scaleX = 224;
-                else  myConfig.scaleX = 200;
-            }
+                 if (last_frame_crtc1 <= 24)  asm("nop");
+            else if (last_frame_crtc1 <= 34)  myConfig.scaleX = 320;
+            else if (last_frame_crtc1 <= 37)  myConfig.scaleX = 288;
+            else if (last_frame_crtc1 <= 41)  myConfig.scaleX = 256;
+            else if (last_frame_crtc1 <= 43)  myConfig.scaleX = 224;
+            else  myConfig.scaleX = 200;
         }
 
         // Reset frame mode counters...
@@ -621,6 +633,7 @@ void DS4000_main(void)
             if (myGlobalConfig.debugger == 1) break;   // If Full Speed, break out...
         }
 
+        // Before a game is loaded, we show a 'snow' TV-type screen...
         if (render_snow) RenderSnow();
 
       // If the Z80 Debugger is enabled, call it
@@ -848,12 +861,17 @@ void DS4000_main(void)
                            if (keyCoresp[myConfig.keymap[i]] == META_KBD_PAUSE)     {pause_pressed = 10;}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_PAN_UP)    {temp_offset = -myConfig.offsetY;slide_dampen = 15;}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_PAN_DN)    {temp_offset = (max_offset_y-myConfig.offsetY); if (temp_offset < 20) temp_offset = 20; slide_dampen = 15;}
+                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_0)         {kbd_key = '0';}
+                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_1)         {kbd_key = '1';}
+                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_2)         {kbd_key = '2';}
+                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_S)         {kbd_key = 'S';}
                   }
               }
           }
       }
       else // No NDS keys pressed...
       {
+          kbd_key = 0;
           bWasOffsetShift = 0;
           if (slide_n_glide_key_up)    slide_n_glide_key_up--;
           if (slide_n_glide_key_down)  slide_n_glide_key_down--;
@@ -893,7 +911,7 @@ void useVRAM(void)
   vramSetBankF(VRAM_F_LCD);        // Not using this for video but 16K of faster RAM always useful!   Mapped at 0x06890000 -   ..
   vramSetBankG(VRAM_G_LCD);        // Not using this for video but 16K of faster RAM always useful!   Mapped at 0x06894000 -   ..
   vramSetBankH(VRAM_H_LCD);        // Not using this for video but 32K of faster RAM always useful!   Mapped at 0x06898000 -   ..
-  vramSetBankI(VRAM_I_LCD);        // Not using this for video but 16K of faster RAM always useful!   Mapped at 0x068A0000 -
+  vramSetBankI(VRAM_I_LCD);        // Not using this for video but 16K of faster RAM always useful!   Mapped at 0x068A0000 -   Available for general use
 }
 
 
@@ -1103,20 +1121,28 @@ ITCM_CODE void irqVBlank(void)
         VCOUNT = (VCOUNT - 50);  // Trickery! This will put the DSi back 50 scanlines and elongate the vBLANK period so it matches a 50Hz refresh rate (262 vs 312 scanlines)
     }
 
+    // --------------------------------------------------------------------
+    // Cap the offset... some games that need big offsets for main gameplay
+    // will have title screens that are much less demanding... so adjust.
+    // --------------------------------------------------------------------
+    s16 offset_y = (s16)myConfig.offsetY;
+    if (last_displayed_lines <= 200)
+    {
+        if (offset_y > 8) offset_y = 8;
+    }
+    else if (last_displayed_lines <= 220)
+    {
+        if (offset_y > 20) offset_y = 20;
+    }
+    else if (last_displayed_lines <= 232)
+    {
+        if (offset_y > 40) offset_y = 40;
+    }
+    
     int cxBG = ((s16)myConfig.offsetX << 8);
-    int cyBG = ((s16)myConfig.offsetY+temp_offset) << 8;
+    int cyBG = (s16)(offset_y+temp_offset) << 8;
     int xdxBG = ((320 / myConfig.scaleX) << 8) | (320 % myConfig.scaleX) ;
     int ydyBG = ((200 / myConfig.scaleY) << 8) | (200 % myConfig.scaleY);
-
-    if (mode2_scale) // Special scaline for pan-and-scan
-    {
-        xdxBG = ((320 / mode2_scale) << 8) | (320 % mode2_scale) ;
-    }
-
-    if (mode1_scale) // Special scaline for pan-and-scan
-    {
-        xdxBG = ((320 / mode1_scale) << 8) | (320 % mode1_scale);
-    }
 
     // ---------------------------------------------------------------
     // This whole jitter section is an attempt to trick the eye.
@@ -1171,7 +1197,8 @@ int main(int argc, char **argv)
   //  Init sound
   consoleDemoInit();
 
-  if  (!fatInitDefault()) {
+  if  (!fatInitDefault())
+  {
      iprintf("Unable to initialize libfat!\n");
      return -1;
   }

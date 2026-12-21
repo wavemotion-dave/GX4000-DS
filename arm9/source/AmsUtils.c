@@ -394,7 +394,7 @@ void DS4000FindFiles(void)
 }
 
 // ----------------------------------------------------------------------
-// Let the user select a new game (.dsk, .cpr, etc) file and load it up!
+// Let the user select a new game (.cpr or .rom) file and load it up!
 // ----------------------------------------------------------------------
 u8 DS4000ChooseGame(void)
 {
@@ -722,7 +722,7 @@ void SetDefaultGlobalConfig(void)
 {
     // A few global defaults...
     memset(&myGlobalConfig, 0x00, sizeof(myGlobalConfig));
-    myGlobalConfig.debugger       = 0;    // Debugger is not shown by default
+    myGlobalConfig.debugger = 0;    // Debugger is not shown by default
 }
 
 void SetDefaultGameConfig(void)
@@ -739,13 +739,13 @@ void SetDefaultGameConfig(void)
     myConfig.scaleY      = 200;                     // Scale the 200 pixels of display to the DS 200 (yes, there is only 192 so this will cut... use PAN UP/DN)
 
     myConfig.autoSize    = 1;                       // Default to Auto-Size the screen
-    myConfig.screenTop   = 0;                       // Normal screen top position
     myConfig.crtcDriver  = CRTC_DRV_NORMAL;         // Default is normal CRTC driver
     myConfig.frameSkip   = (isDSiMode() ? 0:1);     // DS-Lite has frameskip
+    myConfig.reserved0   = 0;
     myConfig.reserved1   = 0;
     myConfig.reserved2   = 0;
     myConfig.reserved3   = 0;
-    myConfig.reserved4   = 0;
+    myConfig.reserved4   = 1;
 }
 
 // ----------------------------------------------------------
@@ -796,16 +796,31 @@ void ApplyGameTweaks(char *filename)
     strcpy(szName, filename);
     for (int j=0; j<strlen(szName); j++) szName[j] = toupper(szName[j]);
 
-    if (strstr(szName, "HYPER DRIVE")   != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;    // Hyper Drive doesn't handle the normal CRTC driver well
-    if (strstr(szName, "HYPERDRIVE")    != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;    // Hyper Drive doesn't handle the normal CRTC driver well
+    if (strstr(szName, "HYPER DRIVE")   != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;   // Hyper Drive doesn't handle the normal CRTC driver well
+    if (strstr(szName, "HYPERDRIVE")    != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;   // Hyper Drive doesn't handle the normal CRTC driver well
 
-    if (strstr(szName, "YESOD")         != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;    // Yesod Doesn't handle the normal CRTC driver well
+    if (strstr(szName, "YESOD")         != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;   // Yesod Doesn't handle the normal CRTC driver well
 
     if (strstr(szName, "DIZZY3")        != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
     if (strstr(szName, "DIZZY 3")       != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
     if (strstr(szName, "DIZZY-III")     != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
     if (strstr(szName, "DIZZY III")     != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
     if (strstr(szName, "FANTASY WORLD") != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
+
+    if (strstr(szName, "MEGANOLUP")     != 0)   // This one needs some screen help...
+    {
+        myConfig.autoSize = 1;
+        myConfig.offsetX  = 5;
+        myConfig.offsetY  = 6;
+        myConfig.scaleX   = 320;
+        myConfig.scaleY   = 200;
+    }
+
+    if (strstr(szName, "SONIC")         != 0)   // This one needs some screen compression...
+    {
+        myConfig.offsetY  = 9;
+        myConfig.scaleY   = 181;
+    }
 }
 
 // -------------------------------------------------------------------------
@@ -853,28 +868,28 @@ struct options_t
     u8           option_max;
 };
 
+#define KEY_OPTIONS "JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN", "KEY 0", "KEY 1", "KEY 2", "KEY S"
 const struct options_t Option_Table[2][20] =
 {
     // Game Specific Configuration
     {
-        {"CRTC DRIVER",    {"NORMAL", "FORGIVING"},                                                                                 &myConfig.crtcDriver,        2},
-        {"AUTO SIZE",      {"OFF", "ON"},                                                                                           &myConfig.autoSize,          2},
-        {"AUTO FIRE",      {"OFF", "ON"},                                                                                           &myConfig.autoFire,          2},
-        {"SCREEN TOP",     {"+0","+1","+2","+3","+4","+5","+6","+7","+8","+9","+10","+11","+12","+13","+14","+15","+16"},           &myConfig.screenTop,        17},
-        {"FRAME SKIP",     {"OFF", "ON"},                                                                                           &myConfig.frameSkip,         2},
-        {"NDS D-PAD",      {"NORMAL", "DIAGONALS", "SLIDE-N-GLIDE"},                                                                &myConfig.dpad,              3},
-        {"A BUTTON",       {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[4],         9},
-        {"B BUTTON",       {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[5],         9},
-        {"X BUTTON",       {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[6],         9},
-        {"Y BUTTON",       {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[7],         9},
-        {"START",          {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[8],         9},
-        {"SELECT",         {"JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN"},    &myConfig.keymap[9],         9},
-        {"KEYBD BRIGHT",   {"MAX BRIGHT", "DIM", "DIMMER", "DIMMEST"},                                                              &myGlobalConfig.keyboardDim, 4},
+        {"CRTC DRIVER",    {"NORMAL", "FORGIVING"},                                                                         &myConfig.crtcDriver,        2},
+        {"AUTO SIZE",      {"OFF", "ON"},                                                                                   &myConfig.autoSize,          2},
+        {"AUTO FIRE",      {"OFF", "ON"},                                                                                   &myConfig.autoFire,          2},
+        {"FRAME SKIP",     {"OFF", "ON"},                                                                                   &myConfig.frameSkip,         2},
+        {"NDS D-PAD",      {"NORMAL", "DIAGONALS", "SLIDE-N-GLIDE"},                                                        &myConfig.dpad,              3},
+        {"A BUTTON",       {KEY_OPTIONS},                                                                                   &myConfig.keymap[4],        13},
+        {"B BUTTON",       {KEY_OPTIONS},                                                                                   &myConfig.keymap[5],        13},
+        {"X BUTTON",       {KEY_OPTIONS},                                                                                   &myConfig.keymap[6],        13},
+        {"Y BUTTON",       {KEY_OPTIONS},                                                                                   &myConfig.keymap[7],        13},
+        {"START",          {KEY_OPTIONS},                                                                                   &myConfig.keymap[8],        13},
+        {"SELECT",         {KEY_OPTIONS},                                                                                   &myConfig.keymap[9],        13},
+        {"KEYBD BRIGHT",   {"MAX BRIGHT", "DIM", "DIMMER", "DIMMEST"},                                                      &myGlobalConfig.keyboardDim, 4},
 #if 1
-        {"DEBUGGER",       {"OFF", "FPS", "DEBUG", "FULL DEBUG"},                                                                   &myGlobalConfig.debugger,    4},
+        {"DEBUGGER",       {"OFF", "FPS", "DEBUG", "FULL DEBUG"},                                                           &myGlobalConfig.debugger,    4},
 #endif
 
-        {NULL,             {"",      ""},                                                                                           NULL,                        1},
+        {NULL,             {"",      ""},                                                                                   NULL,                        1},
     },
 };
 

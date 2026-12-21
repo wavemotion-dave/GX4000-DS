@@ -101,12 +101,9 @@ u8  early_hold           __attribute__((section(".dtcm"))) = 0;    // The top po
 u8  tall_screen          __attribute__((section(".dtcm"))) = 0;    // A tall CRTC screen was seen this TV frame
 u8  overscan_hold        __attribute__((section(".dtcm"))) = 0;    // Non-zero: recently showing a tall picture
 
-u8  mode1_offset         __attribute__((section(".dtcm"))) = 0;    // For the Mode 1 PAN/SCAN handling - offset position (horizontal)
-u16 mode1_scale          __attribute__((section(".dtcm"))) = 0;    // For the Mode 1 PAN/SCAN handling - scale (horizontal)
-u8  mode2_offset         __attribute__((section(".dtcm"))) = 0;    // For the Mode 2 PAN/SCAN handling - offset position (horizontal)
-u16 mode2_scale          __attribute__((section(".dtcm"))) = 0;    // For the Mode 2 PAN/SCAN handling - scale (horizontal)
-
 u32 lines_in_mode[4]     __attribute__((section(".dtcm"))) = {0};  // Counters for when we are in different Screen Modes (0, 1 or 2... 3 shouldn't be used)
+
+u16 last_displayed_lines __attribute__((section(".dtcm"))) = 0;    // Mostly for the debugger...
 
 // -----------------------------------------------------------------------
 // Report whether the active CRTC uses CPC Plus video addressing. In our
@@ -191,7 +188,7 @@ static __attribute__((noinline)) void crtc_start_vsync(void)
         early_top = 0;
 
         int top = overscan_hold ? VSYNC_TO_TOP_OVERSCAN : (early_hold ? early_hold : VSYNC_TO_TOP_LINES);
-        if (rupture_hold) current_ds_line = -(top + (int)myConfig.screenTop);
+        if (rupture_hold) current_ds_line = -(top);
 
         crtc_frames = 0;
         lines_since_flyback = 0;
@@ -274,7 +271,7 @@ static ITCM_CODE __attribute__((noinline)) void crtc_next_char_row(void)
             if (vSyncSeen)
             {
                 vSyncSeen = 0;                         // Setup for next VSYNC
-                if (!rupture_hold) current_ds_line = -myConfig.screenTop; // Top of LCD screen
+                if (!rupture_hold) current_ds_line = 0; // Top of LCD screen
             }
         }
 
@@ -373,7 +370,7 @@ static __attribute__((noinline)) u8 *plus_next_page(u32 ma_x, u32 raster_base)
         if (!offset && !(ma_x & 0x1FFF))                              \
             pixelPtr2K = plus_next_page(ma_x, plus_raster_base);      \
     } while (0)
-    
+
 // ------------------------------------------------------------------------------------
 // CPC+ split screen. Normal screens: evaluated at the end of the CRTC line in
 // crtc_render_screen_line() as always. 'Heavy' split screens (the game reprograms
@@ -382,6 +379,7 @@ static __attribute__((noinline)) u8 *plus_next_page(u32 ma_x, u32 raster_base)
 // so the game's register writes for this row are all in before the split is taken.
 // ------------------------------------------------------------------------------------
 static u8 plus_split_vscroll __attribute__((section(".dtcm"))) = 0; // vertical scroll in force for the line just rendered
+static u8 plus_fix_prev __attribute__((section(".dtcm"))) = 0;      // For heavy split screen games, we need to repaint the previous line
 
 // -----------------------------------------------------------------------
 // Apply the CPC Plus split-screen address and vertical-scroll state.
@@ -392,6 +390,7 @@ static ITCM_CODE __attribute__((noinline)) void crtc_plus_split_apply(void)
     if (amstrad_asic_split_address(VCC, VLC, &split_address))
     {
         ma_row = (u32)split_address << 1;
+        if (amstrad_asic_split_heavy()) plus_fix_prev = 1;
         if (plus_row_advanced) plus_row_locked = 1;
         else if (plus_split_vscroll)
         {
@@ -440,7 +439,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     adjust_just_started = 0;
     raster_counter++;
     if (lines_since_flyback < 0xFFFF) lines_since_flyback++;
-
+    
     // -------------------------------------------------
     // See if the inks have changed since the last call.
     // -------------------------------------------------
@@ -456,7 +455,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     // -------------------------------------------
     if ((++R52 & 0x3F) >= 52)
     {
-        crtc_r52_int(); // Our ~300Hz timer
+        crtc_r52_int();     // Our ~300Hz timer
         R52 = 0;            // And reset the R52 counter
     }
 
@@ -493,7 +492,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     VLC = (VLC + 1) & 0x1F;
     if (VLC >= (CRTC[9]+1)) // CRTC v3 and v4 both do greater-than-or-equal
     {
-        VLC = 0;                // Reset counter - build up the next character line
+        VLC = 0;            // Reset counter - build up the next character line
 
         if (myConfig.crtcDriver == CRTC_DRV_NORMAL) // 'ADVANCED' Driver
         {
@@ -510,9 +509,9 @@ ITCM_CODE u8 crtc_render_screen_line(void)
 
                 if (vSyncSeen)
                 {
-                    vSyncSeen = 0;                         // Setup for next VSYNC
-                    if (!rupture_hold) current_ds_line = -myConfig.screenTop; // Top of LCD screen
-                    VTAC = (CRTC[5] & 0x1F) + 1;           // Vertical total adjust
+                    vSyncSeen = 0;                          // Setup for next VSYNC
+                    if (!rupture_hold) current_ds_line = 0; // Top of LCD screen
+                    VTAC = (CRTC[5] & 0x1F) + 1;            // Vertical total adjust
                 }
             }
 
@@ -535,6 +534,9 @@ ITCM_CODE u8 crtc_render_screen_line(void)
         }
     }
 
+    // --------------------------------------------------------------------------------------
+    // Count down the Vertical Total Adjust Counter towards zero where we signal a new frame.
+    // --------------------------------------------------------------------------------------
     if (VTAC)
     {
         if (--VTAC == 0)
@@ -546,6 +548,10 @@ ITCM_CODE u8 crtc_render_screen_line(void)
 
     amstrad_asic_check_raster();
 
+    // ----------------------------------------------------------------------------------------
+    // Never let the CRTC go too long without generating the VSYNC... Not sure this is strictly
+    // needed but just in case our inaccurate timing produced some weird situation of no-sync.
+    // ----------------------------------------------------------------------------------------
     if (--escapeClause == 0)
     {
         escapeClause = 350;     // Reset the watchdog
@@ -566,16 +572,10 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     {
         vidBufDS = (u32*)(0x06000000 + (current_ds_line * 512));
     }
-
-    // ------------------------------------------------------------------------
-    // This is a poor-mans horizontal sync "scroll trick". Some CPC games
-    // will modify the HSync width to produce smoother scrolling horizontal
-    // effects... we do a very simplified version of that by shifting 4 pixels
-    // when we are 'odd' and normal display when we are 'even'. Games like
-    // Super Edge Grinder will now scroll reasonably smoothly...
-    // ------------------------------------------------------------------------
-    if (CRTC[3] & 1) vidBufDS++;
-
+    
+    // --------------------------------------------------
+    // A tiny bit of optimization to move these local...
+    // --------------------------------------------------
     u32 border_color_local = border_color;
     u8  b32K_Mode_local = b32K_Mode;
 
@@ -608,12 +608,6 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     }
 
     // -----------------------------------------------------------------------
-    // Remember where this line starts - the CPC+ hardware sprites are drawn
-    // over the finished line later (see amstrad_render_sprites() below).
-    // -----------------------------------------------------------------------
-    u8 *spriteLine = (u8 *)vidBufDS;
-
-    // -----------------------------------------------------------------------
     // Only draw if we are on the DS screen (it is configured for 256 lines
     // max) and the frame is not being skipped. Lines above 0 (negative
     // current_ds_line) are not visible, but the CRTC timing above still ran.
@@ -622,8 +616,44 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     {
         if (display_frame)
         {
+            int start_x = 0;
             u32 ma_x = ma_row & 0x7FFF;
             u32 plus_raster_base = ((VLC + plus_vertical_scroll) & 7) << 11;
+            
+            // ------------------------------------------------------------------------
+            // This is a poor-mans horizontal sync "scroll trick". Some CPC games
+            // will modify the HSync width to produce smoother scrolling horizontal
+            // effects... we do a very simplified version of that by shifting 4 pixels
+            // when we are 'odd' and normal display when we are 'even'. Games like
+            // Super Edge Grinder will now scroll reasonably smoothly...
+            // ------------------------------------------------------------------------
+            if (CRTC[3] & 1) 
+            {
+                *vidBufDS++ = border_color_local;
+                start_x++;
+            }
+
+            // ---------------------------------------------------------------------------------
+            // Center narrow screens (R1 = 0x18..0x1F) within a 256-pixel (32-character) window.
+            // ---------------------------------------------------------------------------------
+            if (CRTC[1] >= 0x18 && CRTC[1] < 0x20)
+            {
+                if (myConfig.autoSize)
+                {
+                    for (u32 i = (0x20 - CRTC[1]) >> 1; i; i--)
+                    {
+                        *vidBufDS++ = border_color_local;
+                        *vidBufDS++ = border_color_local;
+                        start_x += 2;
+                    }
+                }
+            }
+
+            // -----------------------------------------------------------------------
+            // Remember where this line starts - the CPC+ hardware sprites are drawn
+            // over the finished line later (see amstrad_render_sprites() below).
+            // -----------------------------------------------------------------------
+            u8 *spriteLine = (u8 *)vidBufDS;
 
             if (DISPEN)
             {
@@ -674,9 +704,12 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                 // are rebuilt lazily, only when a line actually uses a mode
                 // whose inks have changed (see inks_stale_modes).
                 // -------------------------------------------------------------
-                u8 mode = RMR & 0x03;
+                u8 mode = RMR & 0x03;   // Determines the video mode for this scanline
                 lines_in_mode[mode]++;  // Keep track for debugger...
 
+                // ------------------------------------------------------------------
+                // If any ink values have gone stale, we need to recompute the table.
+                // ------------------------------------------------------------------
                 if (inks_stale_modes & (1 << mode))
                 {
                     compute_pre_inked(mode);
@@ -693,6 +726,8 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                 //   Mode 0: 1 byte = 2 CPC pixels, each doubled  -> 4 DS pixels
                 //   Mode 1: 1 byte = 4 CPC pixels                -> 4 DS pixels
                 //   Mode 2: 1 byte = 8 CPC pixels, squeezed to 4 -> 4 DS pixels
+                //
+                //   Note: the vast majority of games use Mode 0 and/or Mode 1.
                 //
                 // CRTC[1] (R1) is the number of word pairs displayed. Any
                 // remainder up to 48 words is filled with border colour so the
@@ -911,6 +946,26 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                     // Mode 3 (undocumented) is not drawn. Just count it so the debugger can show it.
                     DY++;
                 }
+                
+                
+                // ---------------------------------------------------------------------------
+                // CPC+ hardware sprites are composited on top of the line we just drew.
+                // Only for lines actually on the DS screen (which is true inside this block)
+                // ---------------------------------------------------------------------------
+                if (local_uses_plus_addressing)
+                {
+                    amstrad_render_sprites(spriteLine, current_ds_line);
+                }
+                
+                // ---------------------------------------------------------------------------------------
+                // Workaround: on heavy-split screens (Sonic GX title) the first line after a
+                // SPLT/SSA/SSCR rewrite is drawn too early with old values. Cover it with the next line.
+                // ---------------------------------------------------------------------------------------
+                if (plus_fix_prev)
+                {
+                    memcpy(spriteLine - 512, spriteLine, 384);
+                    plus_fix_prev = 0;
+                }                
             }
             else // Display not enabled - render border
             {
@@ -918,7 +973,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                 // Outside the CRTC's displayed area (top/bottom border, or
                 // blanked by R6). A DSi line is wider so we fill more words.
                 // -------------------------------------------------------------
-                for (int x=0; x<(isDSiMode() ? 64:50); x++)
+                for (int x=start_x; x<(isDSiMode() ? 64:50); x++)
                 {
                     *vidBufDS++ = border_color_local;
                     *vidBufDS++ = border_color_local;
@@ -936,18 +991,6 @@ ITCM_CODE u8 crtc_render_screen_line(void)
         if (--display_disable_in == 0)
         {
             DISPEN = 0;
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // CPC+ hardware sprites are composited on top of the line we just drew.
-    // Only done for lines that are actually on the DS screen.
-    // -----------------------------------------------------------------------
-    if (local_uses_plus_addressing && current_ds_line >= 0 && current_ds_line < 256)
-    {
-        if (display_frame)
-        {
-            amstrad_render_sprites(spriteLine, current_ds_line);
         }
     }
 
@@ -987,9 +1030,6 @@ ITCM_CODE u8 crtc_render_screen_line(void)
 // 64us scanline holds one line of A+1 us followed by N lines of B+1 us. The N extra
 // CRTC lines move C9/C4 on (this is how it scrolls): N = (63 - A) / (B + 1).
 // ------------------------------------------------------------------------------------
-// -----------------------------------------------------------------------
-// Write a value to a CRTC register and apply its side effects.
-// -----------------------------------------------------------------------
 ITCM_CODE void crtc_write_register(u8 reg, u8 value)
 {
     if ((reg == 0) && (myConfig.crtcDriver == CRTC_DRV_NORMAL) && (CRTC[0] < 63) && (value < 63))
@@ -1042,12 +1082,6 @@ void crtc_reset(void)
     DISPEN = 0;
     b32K_Mode = 0;
 
-    mode1_offset = 0;
-    mode1_scale = 0;
-
-    mode2_offset = 22;
-    mode2_scale = 0;
-
     current_ds_line = 0;
     vsync_plus_two = 0;
     r12_screen_offset = 0;
@@ -1067,7 +1101,7 @@ void crtc_reset(void)
     adjust_just_started = early_top = early_hold = 0;
     screen_start = 0;
     r0_trick_hold = 0;
-    
+
     memset(lines_in_mode, 0x00, sizeof(lines_in_mode));
 
     CRTC[0]  = 63;
@@ -1090,3 +1124,5 @@ void crtc_reset(void)
     CRTC[17] = 0;
     CRTC[31] = 0; // CRTC v0
 }
+
+// End of file

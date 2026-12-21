@@ -31,8 +31,6 @@ u8  portB               __attribute__((section(".dtcm"))) = 0xFF; // PPI port B 
 u8  portC               __attribute__((section(".dtcm"))) = 0x00; // PPI port C output latch (control and status signals)
 u8  portDIR             __attribute__((section(".dtcm"))) = 0x00; // PPI port direction configuration
 
-u32 scanline_count      __attribute__((section(".dtcm"))) = 1;    // Current scanline count used for video timing
-
 u8 MMR                  __attribute__((section(".dtcm"))) = 0x00; // Memory Management Register (RAM configuration)
 u8 RMR                  __attribute__((section(".dtcm"))) = 0x00; // ROM Mapping Register (lower/upper ROM selection)
 u8 PENR                 __attribute__((section(".dtcm"))) = 0x00; // Gate Array pen selection register
@@ -52,7 +50,7 @@ u8 *CartBankPtr[32] __attribute__((section(".dtcm"))) = {0}; // The 32 banks of 
 
 u32  pre_inked_mode0[256] __attribute__((section(".dtcm"))) = {0};
 u32  pre_inked_mode1[256] __attribute__((section(".dtcm"))) = {0};
-u32  pre_inked_mode2c[256]  = {0};  // Not used often enough to soak up fast memory
+u32  pre_inked_mode2c[256]                                  = {0};  // Not used often enough to soak up fast memory
 
 static void plus_update_palette(u8 index);
 
@@ -65,14 +63,6 @@ u8 CRTC_MASKS[0x20] __attribute__((section(".dtcm"))) = {0xFF, 0xFF, 0xFF, 0xFF,
                                                          0x00, 0x00, 0x00, 0x00,
                                                          0x00, 0x00, 0x00, 0x00};
 
-// Extra T-states (past the mid-scanline point where the CRTC is stepped) that a raised
-// interrupt is held before the Z80 sees it. 0 = hand it over immediately (the original
-// timing). The ASIC acts on the leading edge of HSYNC which is roughly 56 T-states later
-// at the usual R2=46, so a value up to ~56 is the 'hardware-like' direction. Range 0-127.
-// -----------------------------------------------------------------------
-// CPC Plus ASIC state: unlock, palette, sprites, raster, split-screen and DMA.
-// -----------------------------------------------------------------------
-u8 plus_irq_latency                 __attribute__((section(".dtcm"))) = 0;      // Number of scanlines of latency before an ASIC interrupt is asserted
 static u8 plus_irq_pending          __attribute__((section(".dtcm"))) = 0;      // Bitmask of ASIC_SRC_xxx interrupts waiting for the Z80
 
 static u8 plus_asic_ram[0x4000];                                                // 16K of internal ASIC RAM
@@ -93,10 +83,12 @@ static u16 plus_raster_vpos         __attribute__((section(".dtcm"))) = 0;      
 static u8 plus_split_line           __attribute__((section(".dtcm"))) = 0;      // Scanline at which the ASIC screen split occurs
 static u16 plus_split_address       __attribute__((section(".dtcm"))) = 0;      // Screen memory address used after the ASIC screen split
 
+// ------------------------------------------------------------------------------------------------------------
 // Sonic GX title screen: the game rewrites SPLT/SSA/SSCR for every character row, right around the middle of
 // the first scanline of the row (after the line SPLT names has already been drawn). Such a screen is detected
 // by the number of SPLT writes per CRTC frame and handled by the 'heavy' split rule below. Everything else
 // keeps the original split behavior.
+// ------------------------------------------------------------------------------------------------------------
 static u8  plus_split_writes        __attribute__((section(".dtcm"))) = 0;      // Number of SPLT register writes made this frame
 static u8  plus_split_writes_last   __attribute__((section(".dtcm"))) = 0;      // Number of SPLT register writes made during the previous frame
 static u16 plus_split_wr_eval       __attribute__((section(".dtcm"))) = 0xFFFF; // First end-of-line check that detects the most recent SPLT write
@@ -935,19 +927,19 @@ void CartLoad(void)
     u8 *cart_buffer = (u8 *) CartBuffer;
     memset(cart_buffer, 0x00, (512 * 1024)); // Nothing out there to start...
 
+    // ---------------------------------------------------------------------------
+    // Set the 32 banks of CART memory. Not all banks need to be present and will
+    // contain 0x00 values for any part of the cart not present in the .CPR file
+    // ---------------------------------------------------------------------------
+    for (u8 bank=0; bank<32; bank++)
+    {
+        CartBankPtr[bank] = (u8 *) (cart_buffer + (0x4000 * bank));
+    }
+
     if ((ROM_Memory[0] == 'R') && (ROM_Memory[1] == 'I') && (ROM_Memory[2] == 'F') && (ROM_Memory[3] == 'F') &&
         (ROM_Memory[8] == 'A') && (ROM_Memory[9] == 'M') && (ROM_Memory[10] == 'S') && (ROM_Memory[11] == '!'))
     {
         u32 total_len = (ROM_Memory[7] << 24) | (ROM_Memory[6] << 16) | (ROM_Memory[5] << 8) | (ROM_Memory[4] << 0);
-        // ---------------------------------------------------------------------------
-        // Set the 32 banks of CART memory. Not all banks need to be present and will
-        // contain 0x00 values for any part of the cart not present in the .CPR file
-        // ---------------------------------------------------------------------------
-        for (u8 bank=0; bank<32; bank++)
-        {
-            CartBankPtr[bank] = (u8 *) (cart_buffer + (0x4000 * bank));
-        }
-
         u32 idx = 0x0C; // The first chunk is here...
 
         while (idx < (total_len-4))
@@ -1001,13 +993,14 @@ ITCM_CODE void ConfigureMemory(void)
     else                  UROM_Ptr = CartBankPtr[1];
 
     u8 *LROM_Ptr = CartBankPtr[plus_cart_bank & 0x07];
-    // ------------------------------------------------------------
+
+    // ---------------------------------------------------------------
     // 128K RAM. The RAM is always write-thru, so the write map always
     // points at RAM even when ROM is mapped over it for reading.
     //
     // The Z80 core indexes with the full 16-bit address (no mask), so
-    // each entry is pre-biased by the quarter's base address (i * 0x4000).
-    // ------------------------------------------------------------
+    // each entry is pre-biased by the page base address (i * 0x4000).
+    // ---------------------------------------------------------------
     const u8 *bank = RamBankTable[MMR & 0x07];
     for (int i = 0; i < 4; i++)
     {
@@ -1016,15 +1009,18 @@ ITCM_CODE void ConfigureMemory(void)
         MemoryMapW[i] = p;
     }
 
-    // Upper ROM (C000-FFFF).
+    // -----------------------------------------------------------------
+    // Upper ROM (C000-FFFF) if RMR indicates it should be mapped in...
+    // -----------------------------------------------------------------
     if (!(RMR & 0x08))
     {
         MemoryMapR[3] = UROM_Ptr - 0xC000;
     }
 
-    // Lower cartridge ROM.
-    // RMR2 mode 3 still maps the lower ROM at 0000-3FFF;
-    // the ASIC register page is independently decoded at 4000-7FFF.
+    // ---------------------------------------------------------
+    // Lower cartridge ROM is some part of our .CPR Cart buffer.
+    // RMR maps the lower ROM at 0000-3FFF
+    // ---------------------------------------------------------
     if (!(RMR & 0x04))
     {
         int seg = plus_lower_rom_segment & 3;
@@ -1100,6 +1096,19 @@ ITCM_CODE unsigned char cpu_readport_ams(register unsigned short Port)
                                 if (pause_pressed)          keyBits |= 0x08;
                                 break;
 
+                            case 0x04:
+                                if (kbd_key == '0')         keyBits |= 0x01;
+                                break;
+
+                            case 0x07:
+                                if (kbd_key == 'S')         keyBits |= 0x10;
+                                break;
+
+                            case 0x08:
+                                if (kbd_key == '2')         keyBits |= 0x02;
+                                if (kbd_key == '1')         keyBits |= 0x01;
+                                break;
+
                             case 0x09:
                                 if (JoyState & JST_FIRE2)   keyBits |= 0x20;
                                 if (JoyState & JST_FIRE1)   keyBits |= 0x10;
@@ -1137,6 +1146,7 @@ ITCM_CODE unsigned char cpu_readport_ams(register unsigned short Port)
 // #BEXX    %x0xxxx10 xxxxxxxx  6845 CRTC Status (as far as supported) - Read
 // #BFXX    %x0xxxx11 xxxxxxxx  6845 CRTC Data In (as far as supported) - Read
 // -----------------------------------------------------------------------------
+
 // -----------------------------------------------------------------------
 // Write a byte to an Amstrad I/O port.
 // -----------------------------------------------------------------------
@@ -1294,9 +1304,6 @@ ITCM_CODE void cpu_writeport_ams(register unsigned short Port,register unsigned 
 // works fine so long as the game does not need to go back out to the
 // tape to load another segment of the game.
 // ----------------------------------------------------------------------
-// -----------------------------------------------------------------------
-// Reset the Amstrad machine, ASIC, memory map, and peripheral state.
-// -----------------------------------------------------------------------
 void amstrad_reset(void)
 {
     amstrad_set_palette();
@@ -1392,7 +1399,6 @@ void amstrad_reset(void)
     portC               = 0x00;
     portDIR             = 0x00;
 
-    scanline_count = 1;
     refresh_tstates = 0;
 
     // The current Color Palette
@@ -1424,12 +1430,9 @@ void amstrad_reset(void)
 // emulation - it's not perfect. We have a few tweaks/tricks that can be
 // configured to help keep things in alignment and keep the game running.
 // -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------
-// Run the Amstrad emulation for one scheduled frame or execution slice.
-// -----------------------------------------------------------------------
 ITCM_CODE u32 amstrad_run(void)
 {
-    if (file_size == 0) return 1;
+    if (file_size == 0) return 1;   // No file loaded yet...
 
     processDirectAudio();   // Grab 2 samples...
 
@@ -1446,9 +1449,8 @@ ITCM_CODE u32 amstrad_run(void)
 
     // Process 1 scanline for the mighty CRTC controller chip
     u8 vsync = crtc_render_screen_line();
-    // CPC+: any raster interrupt the CRTC just raised goes to the Z80 now (optionally a little later
-    // in the line - see plus_irq_latency). The pixels are unaffected: only the interrupt timing moves.
-    if (plus_irq_latency) ExecZ80(CPU.Target + plus_irq_latency);
+
+    // CPC+: any raster interrupt the CRTC just raised goes to the Z80 now (mid-line)
     amstrad_asic_deliver_irq();
 
     // Finish the scanline plus any user-called for adjustment...
@@ -1463,6 +1465,9 @@ ITCM_CODE u32 amstrad_run(void)
     {
         if (++refresh_tstates & 0x10) // Every 16 Frames, reset counters to prevent overflow
         {
+            // ----------------------------------------------------------------------------------------------
+            // Based on what we saw these past 16 frames, cap how much Y offset is applied when panning down.
+            // ----------------------------------------------------------------------------------------------
                  if (displayed_lines <= 192) max_offset_y = 0;
             else if (displayed_lines >= 256) max_offset_y = 64;
             else max_offset_y = displayed_lines - 192;
@@ -1470,32 +1475,10 @@ ITCM_CODE u32 amstrad_run(void)
             refresh_tstates = 0;
             CPU.TStates = CPU.TStates - CPU.Target;
             CPU.Target = 0;
-
-            // ---------------------------------------------------------------------------
-            // If we came up significantly short or long we make an attempt to adjust the
-            // VCC to put the CPU and CRTC back into alignment. Due to the line-based
-            // emulation, if things are not firing perfectly on games that have very tight
-            // timings, we can end up with a mess. This is a last ditch effort to get the
-            // system running by skewing the CRTC VCC counter and the CPU line-based
-            // emulation. Galactic Tomb 128K and Turrican 128K are both helped by this...
-            // ---------------------------------------------------------------------------
-            if (myConfig.crtcDriver == CRTC_DRV_FORGIVING)
-            {
-                if ((scanline_count < (250 * 16)) || (scanline_count >= (350 * 16)))
-                {
-                    VCC = 0;            // Shock the monkey!
-                    R52 = 0;            // Reset R52 timer
-                    VLC = 0;            // And start a new line count
-                    flip_pending = 0;   // For the Advanced Driver
-                    CPU.TStates = 0;    // And start CPU counting over
-                }
-            }
-
-            scanline_count = 0; // Will be incremented to 1 directly below
         }
+        last_displayed_lines = displayed_lines;
         displayed_lines = 0;
     }
-    scanline_count++;
 
     return vsync; // Return '1' if end of frame.. '0' if not end of frame
 }

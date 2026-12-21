@@ -22,7 +22,7 @@
 #define MAX_RAM_SIZE                0x20000    // Internally 'upgraded' GX-4000 at 128K of RAM (normally 64K)
 
 #define MAX_CONFIGS                 1024
-#define CONFIG_VERSION              0x0004
+#define CONFIG_VERSION              0x0005
 
 #define AMSTRAD_FILE                0x01
 #define DIRECTORY                   0x02
@@ -90,7 +90,7 @@ struct __attribute__((__packed__)) Config_t
     u8  autoFire;
     u8  dpad;
     u8  autoSize;
-    u8  screenTop;
+    u8  reserved0;
     u8  crtcDriver;
     u8  frameSkip;
     u8  reserved1;
