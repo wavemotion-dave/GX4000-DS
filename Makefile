@@ -15,7 +15,7 @@ include $(DEVKITARM)/ds_rules
 
 export TARGET		:=	GX4000-DS
 export TOPDIR		:=	$(CURDIR)
-export VERSION		:=  0.9
+export VERSION		:=  1.0a
 
 ICON 		:= -b $(CURDIR)/logo.bmp "GX4000-DS $(VERSION);wavemotion-dave;https://github.com/wavemotion-dave/GX4000-DS" 
 

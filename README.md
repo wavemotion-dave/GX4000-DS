@@ -30,7 +30,7 @@ Features :
 * Emulates a built-in 128K of RAM (normal GX-4000 is 64K but this lets you play a few more homebrew conversions)
 * Loads standard .CPR cartridge files up to 512K
 * Emulates CRTC Type 3 of the Plus ASIC - with provisions to handle split screen, rupture, smooth vertical scroll and a reasonable facsimile of smooth horizontal scroll.
-* Full button mapping - supporting all 3 possible joystick buttons of the Amstrad as well as mapping buttons to keyboard keys.
+* Full button mapping - supporting all joystick buttons of the GX4000 as well as mapping buttons of several non-standard keyboard keys (mainly for the occasional CPR conversion that wasn't modified for joystick-only).
 
 
 Copyright :
@@ -92,7 +92,7 @@ Shoulder button R + D-Pad for scale (turn off auto-scale otherwise screen will j
 
 In addition, pressing the Left+Right Shoulder Buttons and holding X for a half second will swap the LCD screens top/bottom. Remember, the DS is only touch-sensitive on the bottom screen so touching the top won't do anything.
 
-The DS screen at 256x192 pixels is no match for the GX4000 which utilizes one of three modes:
+The DS screen at 256x192 pixels is not a great match for the GX4000 which utilizes one of three modes:
 
 * Mode 0: 160x200 in 16 colors
 * Mode 1: 320x200 in 4 colors
@@ -134,5 +134,8 @@ Known Issues :
 
 Version History :
 -----------------------
-Version 1.0 - ??-Dec-2026 by wavemotion-dave
-* Soon...
+Version 1.0a - 30-Dec-2026 by wavemotion-dave
+* Fix for .CPR loading to avoid Guru Meditations on DS
+
+Version 1.0 - 23-Dec-2026 by wavemotion-dave
+* First official release.

@@ -384,7 +384,7 @@ void ShowDebugZ80(void)
         sprintf(tmp, "PLUS ASIC  %d", plus_asic_unlocked);
         DSPrint(0,idx++,7, tmp);
         sprintf(tmp, "FREE MEM:  %d", getMemFree());
-        DSPrint(0,idx++,7, tmp);        
+        DSPrint(0,idx++,7, tmp);
 
         // Put out the debug registers...
         idx = 1;
@@ -1138,7 +1138,7 @@ ITCM_CODE void irqVBlank(void)
     {
         if (offset_y > 40) offset_y = 40;
     }
-    
+
     int cxBG = ((s16)myConfig.offsetX << 8);
     int cyBG = (s16)(offset_y+temp_offset) << 8;
     int xdxBG = ((320 / myConfig.scaleX) << 8) | (320 % myConfig.scaleX) ;

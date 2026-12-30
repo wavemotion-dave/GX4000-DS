@@ -352,13 +352,16 @@ void DS4000FindFiles(void)
   countFiles=0;
 
   dir = opendir(".");
+  if (dir == NULL) return;
+
   while (((pent=readdir(dir))!=NULL) && (uNbFile<MAX_FILES))
   {
     strcpy(szFile,pent->d_name);
 
     if(pent->d_type == DT_DIR)
     {
-      if (!((szFile[0] == '.') && (strlen(szFile) == 1)))
+      // Skip "." and names too long to fit in gpFic[].szName
+      if ((strcmp(szFile, ".") != 0) && (strlen(szFile) <= MAX_FILENAME_LEN))
       {
         // Do not include the [sav] and [pok] directories
         if ((strcasecmp(szFile, "sav") != 0) && (strcasecmp(szFile, "pok") != 0))
@@ -373,7 +376,8 @@ void DS4000FindFiles(void)
     else {
       if ((strlen(szFile)>4) && (strlen(szFile)<(MAX_FILENAME_LEN-4)) && (szFile[0] != '.') && (szFile[0] != '_'))  // For MAC don't allow files starting with an underscore
       {
-        if ( (strcasecmp(strrchr(szFile, '.'), ".cpr") == 0) )  {
+        char *ext = strrchr(szFile, '.');   // NULL if there is no extension
+        if (ext && (strcasecmp(ext, ".cpr") == 0))  {
           strcpy(gpFic[uNbFile].szName,szFile);
           gpFic[uNbFile].uType = AMSTRAD_FILE;
           uNbFile++;
@@ -869,27 +873,27 @@ struct options_t
 };
 
 #define KEY_OPTIONS "JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN", "KEY 0", "KEY 1", "KEY 2", "KEY S"
+
 const struct options_t Option_Table[2][20] =
 {
     // Game Specific Configuration
     {
-        {"CRTC DRIVER",    {"NORMAL", "FORGIVING"},                                                                         &myConfig.crtcDriver,        2},
-        {"AUTO SIZE",      {"OFF", "ON"},                                                                                   &myConfig.autoSize,          2},
-        {"AUTO FIRE",      {"OFF", "ON"},                                                                                   &myConfig.autoFire,          2},
-        {"FRAME SKIP",     {"OFF", "ON"},                                                                                   &myConfig.frameSkip,         2},
-        {"NDS D-PAD",      {"NORMAL", "DIAGONALS", "SLIDE-N-GLIDE"},                                                        &myConfig.dpad,              3},
-        {"A BUTTON",       {KEY_OPTIONS},                                                                                   &myConfig.keymap[4],        13},
-        {"B BUTTON",       {KEY_OPTIONS},                                                                                   &myConfig.keymap[5],        13},
-        {"X BUTTON",       {KEY_OPTIONS},                                                                                   &myConfig.keymap[6],        13},
-        {"Y BUTTON",       {KEY_OPTIONS},                                                                                   &myConfig.keymap[7],        13},
-        {"START",          {KEY_OPTIONS},                                                                                   &myConfig.keymap[8],        13},
-        {"SELECT",         {KEY_OPTIONS},                                                                                   &myConfig.keymap[9],        13},
-        {"KEYBD BRIGHT",   {"MAX BRIGHT", "DIM", "DIMMER", "DIMMEST"},                                                      &myGlobalConfig.keyboardDim, 4},
+        {"CRTC DRIVER",    {"NORMAL", "FORGIVING"},                                     &myConfig.crtcDriver,        2},
+        {"AUTO SIZE",      {"OFF", "ON"},                                               &myConfig.autoSize,          2},
+        {"AUTO FIRE",      {"OFF", "ON"},                                               &myConfig.autoFire,          2},
+        {"FRAME SKIP",     {"OFF", "ON"},                                               &myConfig.frameSkip,         2},
+        {"NDS D-PAD",      {"NORMAL", "DIAGONALS", "SLIDE-N-GLIDE"},                    &myConfig.dpad,              3},
+        {"A BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[4],        13},
+        {"B BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[5],        13},
+        {"X BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[6],        13},
+        {"Y BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[7],        13},
+        {"START",          {KEY_OPTIONS},                                               &myConfig.keymap[8],        13},
+        {"SELECT",         {KEY_OPTIONS},                                               &myConfig.keymap[9],        13},
+        {"KEYBD BRIGHT",   {"MAX BRIGHT", "DIM", "DIMMER", "DIMMEST"},                  &myGlobalConfig.keyboardDim, 4},
 #if 1
-        {"DEBUGGER",       {"OFF", "FPS", "DEBUG", "FULL DEBUG"},                                                           &myGlobalConfig.debugger,    4},
-#endif
-
-        {NULL,             {"",      ""},                                                                                   NULL,                        1},
+        {"DEBUGGER",       {"OFF", "FPS", "DEBUG", "FULL DEBUG"},                       &myGlobalConfig.debugger,    4},
+#endif                                                                                        
+        {NULL,             {"",      ""},                                               NULL,                        1},
     },
 };
 

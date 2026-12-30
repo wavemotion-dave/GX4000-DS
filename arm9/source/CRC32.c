@@ -81,6 +81,7 @@ u32 getFileCrc(const char* filename)
     file_size = 0;
     crc1 = 0xFFFFFFFF;
     FILE* file = fopen(filename, "rb");
+    if (file == NULL) return 0;   // file_size stays 0
     while ((bytesRead1 = fread(ROM_Memory, 1, MAX_ROM_SIZE, file)) > 0)
     {
         file_size += bytesRead1;

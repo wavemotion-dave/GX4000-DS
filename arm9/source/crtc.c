@@ -439,7 +439,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     adjust_just_started = 0;
     raster_counter++;
     if (lines_since_flyback < 0xFFFF) lines_since_flyback++;
-    
+
     // -------------------------------------------------
     // See if the inks have changed since the last call.
     // -------------------------------------------------
@@ -572,7 +572,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     {
         vidBufDS = (u32*)(0x06000000 + (current_ds_line * 512));
     }
-    
+
     // --------------------------------------------------
     // A tiny bit of optimization to move these local...
     // --------------------------------------------------
@@ -619,7 +619,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
             int start_x = 0;
             u32 ma_x = ma_row & 0x7FFF;
             u32 plus_raster_base = ((VLC + plus_vertical_scroll) & 7) << 11;
-            
+
             // ------------------------------------------------------------------------
             // This is a poor-mans horizontal sync "scroll trick". Some CPC games
             // will modify the HSync width to produce smoother scrolling horizontal
@@ -627,7 +627,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
             // when we are 'odd' and normal display when we are 'even'. Games like
             // Super Edge Grinder will now scroll reasonably smoothly...
             // ------------------------------------------------------------------------
-            if (CRTC[3] & 1) 
+            if (CRTC[3] & 1)
             {
                 *vidBufDS++ = border_color_local;
                 start_x++;
@@ -946,8 +946,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                     // Mode 3 (undocumented) is not drawn. Just count it so the debugger can show it.
                     DY++;
                 }
-                
-                
+
                 // ---------------------------------------------------------------------------
                 // CPC+ hardware sprites are composited on top of the line we just drew.
                 // Only for lines actually on the DS screen (which is true inside this block)
@@ -956,7 +955,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                 {
                     amstrad_render_sprites(spriteLine, current_ds_line);
                 }
-                
+
                 // ---------------------------------------------------------------------------------------
                 // Workaround: on heavy-split screens (Sonic GX title) the first line after a
                 // SPLT/SSA/SSCR rewrite is drawn too early with old values. Cover it with the next line.
@@ -965,7 +964,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                 {
                     memcpy(spriteLine - 512, spriteLine, 384);
                     plus_fix_prev = 0;
-                }                
+                }
             }
             else // Display not enabled - render border
             {

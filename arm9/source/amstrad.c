@@ -921,41 +921,53 @@ void compute_pre_inked(u8 mode)
 
 // -----------------------------------------------------------------------
 // Load and prepare the currently selected cartridge image.
+//
+// The .CPR is a RIFF file: "RIFF" <len> "AMS!" followed by chunks made of
+// a 4 byte ID, a 32-bit little-endian size and the data. Chunks "cb00" to
+// "cb31" are the 16K cart banks. Nothing in the file is trusted here.
 // -----------------------------------------------------------------------
 void CartLoad(void)
 {
-    u8 *cart_buffer = (u8 *) CartBuffer;
-    memset(cart_buffer, 0x00, (512 * 1024)); // Nothing out there to start...
+    memset(CartBuffer, 0x00, MAX_CART_SIZE); // Nothing out there to start...
 
     // ---------------------------------------------------------------------------
     // Set the 32 banks of CART memory. Not all banks need to be present and will
     // contain 0x00 values for any part of the cart not present in the .CPR file
     // ---------------------------------------------------------------------------
-    for (u8 bank=0; bank<32; bank++)
+    for (int bank=0; bank<32; bank++)
     {
-        CartBankPtr[bank] = (u8 *) (cart_buffer + (0x4000 * bank));
+        CartBankPtr[bank] = CartBuffer + (0x4000 * bank);
     }
 
-    if ((ROM_Memory[0] == 'R') && (ROM_Memory[1] == 'I') && (ROM_Memory[2] == 'F') && (ROM_Memory[3] == 'F') &&
-        (ROM_Memory[8] == 'A') && (ROM_Memory[9] == 'M') && (ROM_Memory[10] == 'S') && (ROM_Memory[11] == '!'))
-    {
-        u32 total_len = (ROM_Memory[7] << 24) | (ROM_Memory[6] << 16) | (ROM_Memory[5] << 8) | (ROM_Memory[4] << 0);
-        u32 idx = 0x0C; // The first chunk is here...
+    // Use the real file size rather than the RIFF length, which may be wrong
+    u32 end = (file_size < MAX_ROM_SIZE) ? file_size : MAX_ROM_SIZE;
 
-        while (idx < (total_len-4))
+    if ((end < 12) || memcmp(ROM_Memory, "RIFF", 4) || memcmp(ROM_Memory+8, "AMS!", 4)) return;
+
+    u32 idx = 12; // The first chunk is here...
+
+    while (idx + 8 <= end)
+    {
+        const u8 *chunk = ROM_Memory + idx;
+        u32 size  = chunk[4] | (chunk[5] << 8) | (chunk[6] << 16) | ((u32)chunk[7] << 24);
+        u32 avail = end - idx - 8;
+        if (size > avail) size = avail;     // Truncated file or bogus size
+
+        // Unknown chunks are skipped, as are bank numbers we can't hold
+        if ((chunk[0] == 'c') && (chunk[1] == 'b') &&
+            (chunk[2] >= '0') && (chunk[2] <= '9') && (chunk[3] >= '0') && (chunk[3] <= '9'))
         {
-            if ((ROM_Memory[idx] == 'c') && (ROM_Memory[idx+1] == 'b'))
+            u32 bank = ((chunk[2] - '0') * 10) + (chunk[3] - '0');
+            if (bank < 32)
             {
-                u8  bank        = ((ROM_Memory[idx+2] - '0') * 10) + (ROM_Memory[idx+3] - '0');
-                u16 chunk_size  = (ROM_Memory[idx+5] << 8) | (ROM_Memory[idx+4] << 0);
-                for (int i=0; i<chunk_size; i++)
-                {
-                    CartBankPtr[bank][i] = ROM_Memory[idx+8+i];
-                }
-                idx += 8 + chunk_size;
+                memcpy(CartBankPtr[bank], chunk+8, (size > 0x4000) ? 0x4000 : size);
             }
-            else break;
         }
+
+        idx += 8 + size;
+
+        // RIFF pads odd-sized chunks with a zero byte (some tools leave it out)
+        if ((size & 1) && (idx < end) && (ROM_Memory[idx] == 0)) idx++;
     }
 }
 
