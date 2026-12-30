@@ -33,6 +33,7 @@
 #define DPAD_NORMAL                 0
 #define DPAD_DIAGONALS              1
 #define DPAD_SLIDE_N_GLIDE          2
+#define DPAD_CURSORS                3
 
 #define CRTC_DRV_NORMAL             0   // The more strict CRTC driver with semi-accurate Rupture handling
 #define CRTC_DRV_FORGIVING          1   // The more forgiving CRTC driver needed for some games

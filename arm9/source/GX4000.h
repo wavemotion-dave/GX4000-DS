@@ -67,13 +67,23 @@ extern u8  max_offset_y;
 #define META_KBD_0          0xF004
 #define META_KBD_1          0xF005
 #define META_KBD_2          0xF006
-#define META_KBD_R          0xF007
-#define META_KBD_S          0xF008
-#define META_KBD_X          0xF009
-#define META_KBD_Z          0xF00A
-#define META_KBD_SPC        0xF00B
+#define META_KBD_N          0xF007
+#define META_KBD_R          0xF008
+#define META_KBD_S          0xF009
+#define META_KBD_X          0xF00A
+#define META_KBD_Y          0xF00B
+#define META_KBD_Z          0xF00C
+#define META_KBD_SPC        0xF00D
+#define META_KBD_RTN        0xF00E
+#define META_KBD_ESC        0xF00F
 
-#define MAX_KEY_OPTIONS     17
+#define MAX_KEY_OPTIONS     21
+
+#define KBD_KEY_RET         10
+#define KBD_KEY_ESC         11
+#define KBD_KEY_F0          12
+#define KBD_KEY_F1          13
+#define KBD_KEY_F2          14
 
 #define WAITVBL swiWaitForVBlank(); swiWaitForVBlank(); swiWaitForVBlank(); swiWaitForVBlank(); swiWaitForVBlank();
 

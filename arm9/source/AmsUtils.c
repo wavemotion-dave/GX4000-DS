@@ -868,12 +868,12 @@ void FindConfig(char *filename)
 struct options_t
 {
     const char  *label;
-    const char  *option[18];
+    const char  *option[22];
     u8          *option_val;
     u8           option_max;
 };
 
-#define KEY_OPTIONS "JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN", "KEY 0", "KEY 1", "KEY 2", "KEY R", "KEY S", "KEY X", "KEY Z", "KEY SPACE"
+#define KEY_OPTIONS "JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN", "KEY 0", "KEY 1", "KEY 2", "KEY N", "KEY R", "KEY S", "KEY X", "KEY Y", "KEY Z", "KEY SPACE", "KEY RETURN", "KEY ESC"
 
 const struct options_t Option_Table[2][20] =
 {
@@ -884,7 +884,7 @@ const struct options_t Option_Table[2][20] =
         {"AUTO SIZE",      {"OFF", "ON"},                                               &myConfig.autoSize,          2},
         {"AUTO FIRE",      {"OFF", "ON"},                                               &myConfig.autoFire,          2},
         {"FRAME SKIP",     {"OFF", "ON"},                                               &myConfig.frameSkip,         2},
-        {"NDS D-PAD",      {"NORMAL", "DIAGONALS", "SLIDE-N-GLIDE"},                    &myConfig.dpad,              3},
+        {"NDS D-PAD",      {"NORMAL", "DIAGONALS", "SLIDE-N-GLIDE", "CURSORS"},         &myConfig.dpad,              4},
         {"A BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[4],         MAX_KEY_OPTIONS},
         {"B BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[5],         MAX_KEY_OPTIONS},
         {"X BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[6],         MAX_KEY_OPTIONS},

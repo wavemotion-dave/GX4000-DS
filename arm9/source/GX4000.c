@@ -95,7 +95,7 @@ u16 NDS_keyMap[10] __attribute__((section(".dtcm"))) = {KEY_UP, KEY_DOWN, KEY_LE
 // ----------------------------------------------------------------------
 // The key map for the Amstrad CPC... mapped into the NDS controller
 // We allow mapping of the 5 joystick 'presses' (up, down, left, right
-// and fire) along with all of the possible CPC keyboard keys.
+// and fire) along with a small sampling of possible CPC keyboard keys.
 // ----------------------------------------------------------------------
 u16 keyCoresp[MAX_KEY_OPTIONS] __attribute__((section(".dtcm"))) = {
     JST_UP,             // 0
@@ -108,14 +108,20 @@ u16 keyCoresp[MAX_KEY_OPTIONS] __attribute__((section(".dtcm"))) = {
     META_KBD_PAUSE,     // 6
     META_KBD_PAN_UP,    // 7
     META_KBD_PAN_DN,    // 8
+    
+    // And the 'Fake Keyboard' keys... 
     META_KBD_0,         // 9
     META_KBD_1,         // 10
     META_KBD_2,         // 11
-    META_KBD_R,         // 12
-    META_KBD_S,         // 13
-    META_KBD_X,         // 14
-    META_KBD_Z,         // 15
-    META_KBD_SPC,       // 16
+    META_KBD_N,         // 12
+    META_KBD_R,         // 13
+    META_KBD_S,         // 14
+    META_KBD_X,         // 15
+    META_KBD_Y,         // 16
+    META_KBD_Z,         // 17
+    META_KBD_SPC,       // 18
+    META_KBD_RTN,       // 19
+    META_KBD_ESC,       // 20
 };
 
 // ------------------------------------------------------------
@@ -864,6 +870,7 @@ void DS4000_main(void)
           // --------------------------------------------------------------------------------------------------
           // There are 10 NDS buttons (D-Pad, XYAB, and Start+Select) - we allow mapping of any of these.
           // --------------------------------------------------------------------------------------------------
+          kbd_key = 0;
           for (u8 i=0; i<10; i++)
           {
               if (nds_key & NDS_keyMap[i])
@@ -880,11 +887,15 @@ void DS4000_main(void)
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_0)         {kbd_key = '0';}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_1)         {kbd_key = '1';}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_2)         {kbd_key = '2';}
+                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_N)         {kbd_key = 'N';}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_R)         {kbd_key = 'R';}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_S)         {kbd_key = 'S';}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_X)         {kbd_key = 'X';}
+                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_Y)         {kbd_key = 'Y';}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_Z)         {kbd_key = 'Z';}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_SPC)       {kbd_key = ' ';}
+                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_RTN)       {kbd_key = KBD_KEY_RET;}
+                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_ESC)       {kbd_key = KBD_KEY_ESC;}
                   }
               }
           }

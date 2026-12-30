@@ -429,6 +429,16 @@ static void plus_irq_raise(u8 source)
     if (CPU.IRequest == INT_NONE) CPU.IRequest = 0;   // Marker: INT line asserted (vector is made at acknowledge)
 }
 
+// -----------------------------------------------------------------------
+// RMR bit 4 cancels a raster interrupt that the Z80 has not yet taken.
+// DMA interrupts stay pending.
+// -----------------------------------------------------------------------
+static void plus_irq_cancel_raster(void)
+{
+    plus_irq_pending &= ~ASIC_SRC_RASTER;
+    if (!plus_irq_pending) CPU.IRequest = INT_NONE;
+}
+
 // Called from IntZ80() when the Z80 accepts a maskable interrupt. Returns the vector.
 // -----------------------------------------------------------------------
 // Acknowledge an ASIC interrupt and return the selected vector.
@@ -969,13 +979,13 @@ void picogx_load_save(const char *cartName)
 void picogx_write_save(void)
 {
     picogx_save_dirty = 0;
+    io_file_write = 3;      // Show an indicator on screen we are accessing the PicoGX
     mkdir(pgx_dir, 0777);   // Harmless if it already exists
     FILE *fp = fopen(pgx_path, "wb");
     if (fp)
     {
         fwrite(PicoSave, 1, PGX_SAVE_SIZE, fp);
         fclose(fp);
-        io_file_write = 5;
     }
 }
 
@@ -1209,13 +1219,26 @@ ITCM_CODE unsigned char cpu_readport_ams(register unsigned short Port)
                         switch (portC & 0xF)
                         {
                             case 0x00:
-                                if (JoyState & JST_UP)      keyBits |= 0x01;
-                                if (JoyState & JST_RIGHT)   keyBits |= 0x02;
-                                if (JoyState & JST_DOWN)    keyBits |= 0x04;
+                                if (myConfig.dpad == DPAD_CURSORS)
+                                {
+                                    if (JoyState & JST_UP)      keyBits |= 0x01;
+                                    if (JoyState & JST_RIGHT)   keyBits |= 0x02;
+                                    if (JoyState & JST_DOWN)    keyBits |= 0x04;
+                                }
                                 break;
 
                             case 0x01:
-                                if (JoyState & JST_LEFT)    keyBits |= 0x01;
+                                if (myConfig.dpad == DPAD_CURSORS)
+                                {
+                                    if (JoyState & JST_LEFT)    keyBits |= 0x01;
+                                }
+                                if (kbd_key == KBD_KEY_F0)  keyBits |= 0x80;
+                                if (kbd_key == KBD_KEY_F1)  keyBits |= 0x20;
+                                if (kbd_key == KBD_KEY_F2)  keyBits |= 0x40;
+                                break;
+                            
+                            case 0x02:
+                                if (kbd_key == KBD_KEY_RET) keyBits |= 0x04;
                                 break;
 
                             case 0x03:
@@ -1228,6 +1251,8 @@ ITCM_CODE unsigned char cpu_readport_ams(register unsigned short Port)
                             
                             case 0x05:
                                 if (kbd_key == ' ')         keyBits |= 0x80;
+                                if (kbd_key == 'N')         keyBits |= 0x40;
+                                if (kbd_key == 'Y')         keyBits |= 0x08;
                                 break;
 
                             case 0x06:
@@ -1241,6 +1266,7 @@ ITCM_CODE unsigned char cpu_readport_ams(register unsigned short Port)
 
                             case 0x08:
                                 if (kbd_key == 'Z')         keyBits |= 0x80;
+                                if (kbd_key == KBD_KEY_ESC) keyBits |= 0x04;
                                 if (kbd_key == '2')         keyBits |= 0x02;
                                 if (kbd_key == '1')         keyBits |= 0x01;
                                 break;
@@ -1411,6 +1437,7 @@ ITCM_CODE void cpu_writeport_ams(register unsigned short Port,register unsigned 
                     if (RMR & 0x10)
                     {
                         R52 = 0; // Force R52 counter to zero...
+                        plus_irq_cancel_raster();
                     }
                     ConfigureMemory();
                 }
