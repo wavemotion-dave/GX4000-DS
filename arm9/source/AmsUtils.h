@@ -17,7 +17,7 @@
 
 #define MAX_FILES                   1024
 #define MAX_FILENAME_LEN            160
-#define MAX_CART_SIZE              (512*1024)  // The Plus CART maxes out at 512K
+#define MAX_CART_SIZE              (3*512*1024) // 512K for a standard cart, 1.5MB for PicoGX
 #define MAX_RAM_SIZE                0x20000    // Internally 'upgraded' GX-4000 at 128K of RAM (normally 64K)
 
 #define MAX_CONFIGS                 1024
@@ -89,7 +89,7 @@ struct __attribute__((__packed__)) Config_t
     u8  autoFire;
     u8  dpad;
     u8  autoSize;
-    u8  reserved0;
+    u8  picoGX;
     u8  crtcDriver;
     u8  frameSkip;
     u8  reserved1;
@@ -113,6 +113,8 @@ extern u8 RAM_Memory[MAX_RAM_SIZE];
 extern u8 CartBuffer[MAX_CART_SIZE];
 
 extern u8 *MemoryMapR[4];
+extern u8 *MemoryMapD[4];    // Data reads: NULL means go via trapped_read()
+extern u8 picogx_cart;       // Set when the cart has banks above 31
 extern u8 *MemoryMapW[4];
 extern AY38910 myAY;
 
@@ -146,6 +148,9 @@ extern void amstrad_emulate(void);
 extern u8   cpu_readport_ams(register unsigned short Port);
 extern void amstrad_reset(void);
 extern u32  amstrad_run(void);
+extern u8   picogx_save_dirty;
+extern void picogx_load_save(const char *cartName);
+extern void picogx_write_save(void);
 extern void getfile_crc(const char *path);
 extern void intro_logo(void);
 extern void BufferKey(u8 key);

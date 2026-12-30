@@ -102,8 +102,8 @@ static u32 ReadCrc(FILE *file, u8 *dst, u32 len, u32 *crc)
 }
 
 // --------------------------------------------------------------------
-// Read the .CPR in one pass: compute the CRC of the whole file and
-// decode the "cbNN" chunks straight into CartBuffer[] as we go.
+// Read the .CPR or .XPR in one pass: compute the CRC of the whole file and
+// decode the cart bank chunks straight into CartBuffer[] as we go.
 // --------------------------------------------------------------------
 u32 getFileCrc(const char* filename)
 {
@@ -111,12 +111,16 @@ u32 getFileCrc(const char* filename)
     u8 hdr[12];
 
     file_size = 0;
+    picogx_cart = 0;
     memset(CartBuffer, 0x00, MAX_CART_SIZE); // Missing banks read as 0x00
 
     FILE* file = fopen(filename, "rb");
     if (file == NULL) return 0;   // file_size stays 0
 
-    if ((ReadCrc(file, hdr, 12, &crc) == 12) && !memcmp(hdr, "RIFF", 4) && !memcmp(hdr+8, "AMS!", 4))
+    u8 valid = (ReadCrc(file, hdr, 12, &crc) == 12) && !memcmp(hdr, "RIFF", 4);
+    u8 xpr   = valid && !memcmp(hdr+8, "CXME", 4);  // PicoGX extended cart
+
+    if (xpr || (valid && !memcmp(hdr+8, "AMS!", 4)))
     {
         while (ReadCrc(file, hdr, 8, &crc) == 8)
         {
@@ -124,14 +128,27 @@ u32 getFileCrc(const char* filename)
             u32 copy = 0;
             u8 *dst  = NULL;
 
-            if ((hdr[0] == 'c') && (hdr[1] == 'b') &&
-                (hdr[2] >= '0') && (hdr[2] <= '9') && (hdr[3] >= '0') && (hdr[3] <= '9'))
+            u32 bank = 0xFFFFFFFF; // Not a bank chunk
+
+            if (xpr) // "CX" followed by a 16-bit big-endian bank number
             {
-                u32 bank = ((hdr[2] - '0') * 10) + (hdr[3] - '0');
+                if ((hdr[0] == 'C') && (hdr[1] == 'X')) bank = (hdr[2] << 8) | hdr[3];
+            }
+            else     // "cb" followed by two ASCII digits
+            {
+                if ((hdr[0] == 'c') && (hdr[1] == 'b') &&
+                    (hdr[2] >= '0') && (hdr[2] <= '9') && (hdr[3] >= '0') && (hdr[3] <= '9'))
+                {
+                    bank = ((hdr[2] - '0') * 10) + (hdr[3] - '0');
+                }
+            }
+
+            {
                 if (bank < (MAX_CART_SIZE / 0x4000))
                 {
                     dst  = CartBuffer + (bank * 0x4000);
                     copy = (size > 0x4000) ? 0x4000 : size;
+                    if (bank >= 32) picogx_cart = 1;
                 }
             }
 

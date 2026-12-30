@@ -45,6 +45,8 @@ extern void ConfigureMemory(void);
 /*************************************************************/
 extern u8 *MemoryMapR[4];
 extern u8 *MemoryMapW[4];
+extern u8 *MemoryMapD[4];
+extern u8 trapped_read(u16 A);
 
 // ------------------------------------------------------
 // These defines and inline functions are to map maximum
@@ -65,8 +67,9 @@ inline __attribute__((always_inline)) byte OpZ80(u32 A)
 
 inline __attribute__((always_inline)) byte RdZ80(word A)
 {
-    if ((A & 0xC000) == 0x4000 && plus_register_page) return amstrad_asic_read(A);
-    else return MemoryMapR[(A)>>14][A];
+    u8 *p = MemoryMapD[(A)>>14];
+    if (__builtin_expect(p == 0, 0)) return trapped_read(A);
+    return p[A];
 }
 
 // -------------------------------------------------------------------------------------------

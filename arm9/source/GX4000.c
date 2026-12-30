@@ -111,7 +111,11 @@ u16 keyCoresp[MAX_KEY_OPTIONS] __attribute__((section(".dtcm"))) = {
     META_KBD_0,         // 9
     META_KBD_1,         // 10
     META_KBD_2,         // 11
-    META_KBD_S,         // 12
+    META_KBD_R,         // 12
+    META_KBD_S,         // 13
+    META_KBD_X,         // 14
+    META_KBD_Z,         // 15
+    META_KBD_SPC,       // 16
 };
 
 // ------------------------------------------------------------
@@ -419,6 +423,17 @@ void ShowDebugZ80(void)
 void DisplayStatusLine(bool bForce)
 {
     // No use for this... yet
+    if (io_file_write)
+    {
+        if (--io_file_write == 0)
+        {
+            DSPrint(0,0,0,"  ");
+        }
+        else
+        {
+            DSPrint(0,0,0,"GX");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------
@@ -510,6 +525,8 @@ void DS4000_main(void)
     // -----------------------------------------------------
     if (frame_complete)
     {
+        if (picogx_save_dirty) picogx_write_save();   // PicoGX 'stop' after a write
+
         // If we've been asked to start the sound engine, rock-and-roll!
         if (bStartSoundEngine)
         {
@@ -863,7 +880,11 @@ void DS4000_main(void)
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_0)         {kbd_key = '0';}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_1)         {kbd_key = '1';}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_2)         {kbd_key = '2';}
+                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_R)         {kbd_key = 'R';}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_S)         {kbd_key = 'S';}
+                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_X)         {kbd_key = 'X';}
+                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_Z)         {kbd_key = 'Z';}
+                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_SPC)       {kbd_key = ' ';}
                   }
               }
           }

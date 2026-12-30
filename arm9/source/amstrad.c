@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <fat.h>
 #include <dirent.h>
+#include <sys/stat.h>
 
 #include "GX4000.h"
 #include "CRC32.h"
@@ -44,6 +45,7 @@ u8 inks_changed         __attribute__((section(".dtcm"))) = 0;    // Set when in
 u16 refresh_tstates     __attribute__((section(".dtcm"))) = 0;    // T-states accumulated between video refresh updates
 u8 ink_map[256]         __attribute__((section(".dtcm"))) = {0};  // Lookup table mapping Gate Array ink values to display colors
 u8 max_offset_y         __attribute__((section(".dtcm"))) = 0;    // Maximum vertical screen offset for the current display mode
+u8 io_file_write        __attribute__((section(".dtcm"))) = 0;    // Maximum vertical screen offset for the current display mode
 
 // Cartridge bank pointers and pre-expanded pixel lookup tables.
 u8 *CartBankPtr[32] __attribute__((section(".dtcm"))) = {0}; // The 32 banks of 16K ROM cart chunks extracted from the .CPR file
@@ -923,32 +925,163 @@ void compute_pre_inked(u8 mode)
 // Point the 32 cart banks at CartBuffer[]. The cart image itself was
 // decoded when the file was read - see getFileCrc() in CRC32.c
 // -----------------------------------------------------------------------
-void CartLoad(void)
+u8 picogx_cart                      __attribute__((section(".dtcm"))) = 0;      // Cart is larger than 512K
+static u8 picogx_block              __attribute__((section(".dtcm"))) = 0;      // Which 512K block is visible
+
+// -----------------------------------------------------------------------
+// PicoGX save channel. The cart only sees reads of bank 0: offsets 133C,
+// 25C4 and then 5 (read), 6 (write) or 7 (stop). In write mode each read
+// stores the low byte of its offset. The 16K save lives in sav/<name>.sav
+// -----------------------------------------------------------------------
+#define PGX_SAVE_SIZE   (16*1024)
+enum { PGX_OFF, PGX_READ, PGX_WRITE };
+
+static u8  PicoSave[PGX_SAVE_SIZE];
+u8 picogx_save_dirty        __attribute__((section(".dtcm"))) = 0;  // Needs writing to SD
+static u8  pgx_mode         __attribute__((section(".dtcm"))) = PGX_OFF;
+static u8  pgx_seq          __attribute__((section(".dtcm"))) = 0;  // Command reads seen so far
+static u16 pgx_wpos         __attribute__((section(".dtcm"))) = 0;
+static char pgx_dir[300], pgx_path[500];
+
+void picogx_load_save(const char *cartName)
 {
-    for (int bank=0; bank<32; bank++)
+    memset(PicoSave, 0x00, PGX_SAVE_SIZE);  // No save file reads as zeros
+    picogx_save_dirty = 0;
+
+    // Full path now, as the file browser may change directory later
+    if (getcwd(pgx_dir, sizeof(pgx_dir) - 8) == NULL) pgx_dir[0] = 0;
+    int len = strlen(pgx_dir);
+    if (len && (pgx_dir[len-1] != '/')) strcat(pgx_dir, "/");
+    strcat(pgx_dir, "sav");
+
+    const char *ext = strrchr(cartName, '.');
+    int stem = ext ? (ext - cartName) : (int)strlen(cartName);
+    snprintf(pgx_path, sizeof(pgx_path), "%s/%.*s.sav", pgx_dir, stem, cartName);
+
+    FILE *fp = fopen(pgx_path, "rb");
+    if (fp)
     {
-        CartBankPtr[bank] = CartBuffer + (0x4000 * bank);
+        fread(PicoSave, 1, PGX_SAVE_SIZE, fp);
+        fclose(fp);
     }
 }
 
+void picogx_write_save(void)
+{
+    picogx_save_dirty = 0;
+    mkdir(pgx_dir, 0777);   // Harmless if it already exists
+    FILE *fp = fopen(pgx_path, "wb");
+    if (fp)
+    {
+        fwrite(PicoSave, 1, PGX_SAVE_SIZE, fp);
+        fclose(fp);
+        io_file_write = 5;
+    }
+}
 
-// -Address-     0      1      2      3      4      5      6      7
-// 0000-3FFF   RAM_0  RAM_0  RAM_4  RAM_0  RAM_0  RAM_0  RAM_0  RAM_0
-// 4000-7FFF   RAM_1  RAM_1  RAM_5  RAM_3  RAM_4  RAM_5  RAM_6  RAM_7
-// 8000-BFFF   RAM_2  RAM_2  RAM_6  RAM_2  RAM_2  RAM_2  RAM_2  RAM_2
-// C000-FFFF   RAM_3  RAM_7  RAM_7  RAM_7  RAM_3  RAM_3  RAM_3  RAM_3
+static void pgx_store(u8 value)
+{
+    if (pgx_wpos < PGX_SAVE_SIZE) PicoSave[pgx_wpos++] = value;
+}
+
+// Point the 32 cart banks at one 512K block of CartBuffer[]
+static void CartSetBlock(u8 block)
+{
+    picogx_block = block;
+    for (int bank=0; bank<32; bank++)
+    {
+        CartBankPtr[bank] = CartBuffer + (block * 0x80000) + (0x4000 * bank);
+    }
+}
+
+void CartLoad(void)
+{
+    pgx_mode = PGX_OFF;
+    pgx_seq  = 0;
+    CartSetBlock(0);
+}
+
+// -----------------------------------------------------------------------
+// A data read of cart bank 0 on a PicoGX. 'off' is the offset in the bank
+// and 'value' is the ROM byte there. Returns the byte the Z80 sees.
+// -----------------------------------------------------------------------
+static u8 picogx_read(u16 off, u8 value)
+{
+    if (pgx_mode == PGX_READ) value = PicoSave[off];
+
+    if (pgx_seq == 2)   // Is this the command?
+    {
+        u8 cmd = off & 0xFF;
+        if ((cmd >= 5) && (cmd <= 7))
+        {
+            if ((cmd == 7) && (pgx_mode == PGX_WRITE)) picogx_save_dirty = 1;
+            if (cmd == 6) pgx_wpos = 0;
+            pgx_mode = (cmd == 5) ? PGX_READ : ((cmd == 6) ? PGX_WRITE : PGX_OFF);
+            pgx_seq  = 0;
+            return value;
+        }
+    }
+    else if ((pgx_seq == 1) && (off == 0x25C4))
+    {
+        pgx_seq = 2;
+        return value;
+    }
+
+    // The sequence broke (or never started). In write mode, the reads we
+    // held back in case they were a command are stored after all.
+    if (pgx_mode == PGX_WRITE)
+    {
+        if (pgx_seq >= 1) pgx_store(0x3C);
+        if (pgx_seq == 2) pgx_store(0xC4);
+    }
+
+    if (off == 0x133C)
+    {
+        pgx_seq = 1;
+        return value;
+    }
+    pgx_seq = 0;
+
+    if (pgx_mode == PGX_WRITE)
+    {
+        pgx_store(off & 0xFF);
+    }
+    else if ((pgx_mode == PGX_OFF) && picogx_cart && (off >= 0x3FFD)) // Block switch
+    {
+        u8 block = 3 - (off & 3);
+        if (block != picogx_block)
+        {
+            CartSetBlock(block);
+            ConfigureMemory();
+        }
+    }
+
+    return value;
+}
+
+// -----------------------------------------------------------------------
+// Data reads from a window that is NULL in MemoryMapD[] come here: the
+// ASIC register page or, with PicoGX enabled, bank 0 of the cart.
+// -----------------------------------------------------------------------
+u8 trapped_read(u16 A)
+{
+    if (plus_register_page && ((A & 0xC000) == 0x4000)) return amstrad_asic_read(A);
+
+    u8 value = MemoryMapR[A >> 14][A];
+
+    if (myConfig.picoGX && (MemoryMapR[A >> 14] + (A & 0xC000) == CartBankPtr[0]))
+    {
+        value = picogx_read(A & 0x3FFF, value);
+    }
+
+    return value;
+}
+
 // Which 16K RAM block (0-7) is mapped into each Z80 quarter for MMR bits 0-2.
-// Blocks 0-3 are the base 64K, blocks 4-7 are the 64K upgrade (contiguous in RAM_Memory).
 static const u8 RamBankTable[8][4] =
 {
-    {0,1,2,3},  // 0: 0-1-2-3
-    {0,1,2,7},  // 1: 0-1-2-7
-    {4,5,6,7},  // 2: 4-5-6-7
-    {0,3,2,7},  // 3: 0-3-2-7
-    {0,4,2,3},  // 4: 0-4-2-3
-    {0,5,2,3},  // 5: 0-5-2-3
-    {0,6,2,3},  // 6: 0-6-2-3
-    {0,7,2,3}   // 7: 0-7-2-3
+    {0,1,2,3}, {0,1,2,7}, {4,5,6,7}, {0,3,2,7},
+    {0,4,2,3}, {0,5,2,3}, {0,6,2,3}, {0,7,2,3}
 };
 
 // -----------------------------------------------------------------------
@@ -998,6 +1131,17 @@ ITCM_CODE void ConfigureMemory(void)
         int seg = plus_lower_rom_segment & 3;
         MemoryMapR[seg] = LROM_Ptr - (0x4000 * seg);
     }
+
+    // -----------------------------------------------------------------
+    // The data read map is the same, except for windows we must trap.
+    // -----------------------------------------------------------------
+    for (int i = 0; i < 4; i++)
+    {
+        u8 *p = MemoryMapR[i];
+        if (myConfig.picoGX && (p + (0x4000 * i) == CartBankPtr[0])) p = 0;
+        MemoryMapD[i] = p;
+    }
+    if (plus_register_page) MemoryMapD[1] = 0;
 }
 
 // -----------------------------------------------------------------------
@@ -1064,6 +1208,16 @@ ITCM_CODE unsigned char cpu_readport_ams(register unsigned short Port)
                         u8 keyBits = 0x00;
                         switch (portC & 0xF)
                         {
+                            case 0x00:
+                                if (JoyState & JST_UP)      keyBits |= 0x01;
+                                if (JoyState & JST_RIGHT)   keyBits |= 0x02;
+                                if (JoyState & JST_DOWN)    keyBits |= 0x04;
+                                break;
+
+                            case 0x01:
+                                if (JoyState & JST_LEFT)    keyBits |= 0x01;
+                                break;
+
                             case 0x03:
                                 if (pause_pressed)          keyBits |= 0x08;
                                 break;
@@ -1071,12 +1225,22 @@ ITCM_CODE unsigned char cpu_readport_ams(register unsigned short Port)
                             case 0x04:
                                 if (kbd_key == '0')         keyBits |= 0x01;
                                 break;
+                            
+                            case 0x05:
+                                if (kbd_key == ' ')         keyBits |= 0x80;
+                                break;
+
+                            case 0x06:
+                                if (kbd_key == 'R')         keyBits |= 0x04;
+                                break;
 
                             case 0x07:
+                                if (kbd_key == 'X')         keyBits |= 0x80;
                                 if (kbd_key == 'S')         keyBits |= 0x10;
                                 break;
 
                             case 0x08:
+                                if (kbd_key == 'Z')         keyBits |= 0x80;
                                 if (kbd_key == '2')         keyBits |= 0x02;
                                 if (kbd_key == '1')         keyBits |= 0x01;
                                 break;
@@ -1372,6 +1536,8 @@ void amstrad_reset(void)
     portDIR             = 0x00;
 
     refresh_tstates = 0;
+    
+    io_file_write = 0;
 
     // The current Color Palette
     for (int ink=0; ink<17; ink++)

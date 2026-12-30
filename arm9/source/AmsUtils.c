@@ -59,6 +59,7 @@ Favorites_t myFavs[MAX_FAVS]; // Total of 4K of space with 32 bit hash
 // rapid banking of memory - very useful for the CPC with 128K of memory.
 // -----------------------------------------------------------------------
 u8 *MemoryMapR[4]        __attribute__((section(".dtcm"))) = {0,0,0,0};
+u8 *MemoryMapD[4]        __attribute__((section(".dtcm"))) = {0,0,0,0};
 u8 *MemoryMapW[4]        __attribute__((section(".dtcm"))) = {0,0,0,0};
 
 // ------------------------------------------------------------------------
@@ -377,7 +378,7 @@ void DS4000FindFiles(void)
       if ((strlen(szFile)>4) && (strlen(szFile)<(MAX_FILENAME_LEN-4)) && (szFile[0] != '.') && (szFile[0] != '_'))  // For MAC don't allow files starting with an underscore
       {
         char *ext = strrchr(szFile, '.');   // NULL if there is no extension
-        if (ext && (strcasecmp(ext, ".cpr") == 0))  {
+        if (ext && ((strcasecmp(ext, ".cpr") == 0) || (strcasecmp(ext, ".xpr") == 0)))  {
           strcpy(gpFic[uNbFile].szName,szFile);
           gpFic[uNbFile].uType = AMSTRAD_FILE;
           uNbFile++;
@@ -745,7 +746,7 @@ void SetDefaultGameConfig(void)
     myConfig.autoSize    = 1;                       // Default to Auto-Size the screen
     myConfig.crtcDriver  = CRTC_DRV_NORMAL;         // Default is normal CRTC driver
     myConfig.frameSkip   = (isDSiMode() ? 0:1);     // DS-Lite has frameskip
-    myConfig.reserved0   = 0;
+    myConfig.picoGX      = picogx_cart;             // On by default only for carts over 512K
     myConfig.reserved1   = 0;
     myConfig.reserved2   = 0;
     myConfig.reserved3   = 0;
@@ -872,23 +873,24 @@ struct options_t
     u8           option_max;
 };
 
-#define KEY_OPTIONS "JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN", "KEY 0", "KEY 1", "KEY 2", "KEY S"
+#define KEY_OPTIONS "JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN", "KEY 0", "KEY 1", "KEY 2", "KEY R", "KEY S", "KEY X", "KEY Z", "KEY SPACE"
 
 const struct options_t Option_Table[2][20] =
 {
     // Game Specific Configuration
     {
         {"CRTC DRIVER",    {"NORMAL", "FORGIVING"},                                     &myConfig.crtcDriver,        2},
+        {"PICOGX",         {"OFF", "ON"},                                               &myConfig.picoGX,            2},
         {"AUTO SIZE",      {"OFF", "ON"},                                               &myConfig.autoSize,          2},
         {"AUTO FIRE",      {"OFF", "ON"},                                               &myConfig.autoFire,          2},
         {"FRAME SKIP",     {"OFF", "ON"},                                               &myConfig.frameSkip,         2},
         {"NDS D-PAD",      {"NORMAL", "DIAGONALS", "SLIDE-N-GLIDE"},                    &myConfig.dpad,              3},
-        {"A BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[4],        13},
-        {"B BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[5],        13},
-        {"X BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[6],        13},
-        {"Y BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[7],        13},
-        {"START",          {KEY_OPTIONS},                                               &myConfig.keymap[8],        13},
-        {"SELECT",         {KEY_OPTIONS},                                               &myConfig.keymap[9],        13},
+        {"A BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[4],         MAX_KEY_OPTIONS},
+        {"B BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[5],         MAX_KEY_OPTIONS},
+        {"X BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[6],         MAX_KEY_OPTIONS},
+        {"Y BUTTON",       {KEY_OPTIONS},                                               &myConfig.keymap[7],         MAX_KEY_OPTIONS},
+        {"START",          {KEY_OPTIONS},                                               &myConfig.keymap[8],         MAX_KEY_OPTIONS},
+        {"SELECT",         {KEY_OPTIONS},                                               &myConfig.keymap[9],         MAX_KEY_OPTIONS},
         {"KEYBD BRIGHT",   {"MAX BRIGHT", "DIM", "DIMMER", "DIMMEST"},                  &myGlobalConfig.keyboardDim, 4},
 #if 1
         {"DEBUGGER",       {"OFF", "FPS", "DEBUG", "FULL DEBUG"},                       &myGlobalConfig.debugger,    4},
@@ -1005,13 +1007,19 @@ void DS4000GameOptions(bool bIsGlobal)
         swiWaitForVBlank();
     }
 
+    ConfigureMemory();   // The PICOGX option changes which reads are trapped
+
     return;
 }
 
 void ReadFileCRCAndConfig(void)
 {
+    if (picogx_save_dirty) picogx_write_save(); // Before we switch games
+
     // Grab the all-important file CRC - this also decodes the cart into CartBuffer[]
     getfile_crc(gpFic[ucGameChoice].szName);
+
+    picogx_load_save(gpFic[ucGameChoice].szName);
 
     FindConfig(gpFic[ucGameChoice].szName);    // Try to find keymap and config for this file...
 }

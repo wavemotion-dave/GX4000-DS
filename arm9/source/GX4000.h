@@ -67,9 +67,13 @@ extern u8  max_offset_y;
 #define META_KBD_0          0xF004
 #define META_KBD_1          0xF005
 #define META_KBD_2          0xF006
-#define META_KBD_S          0xF007
+#define META_KBD_R          0xF007
+#define META_KBD_S          0xF008
+#define META_KBD_X          0xF009
+#define META_KBD_Z          0xF00A
+#define META_KBD_SPC        0xF00B
 
-#define MAX_KEY_OPTIONS     13
+#define MAX_KEY_OPTIONS     17
 
 #define WAITVBL swiWaitForVBlank(); swiWaitForVBlank(); swiWaitForVBlank(); swiWaitForVBlank(); swiWaitForVBlank();
 
@@ -137,6 +141,7 @@ extern u8  early_hold;
 extern u8  tall_screen;
 extern u8  overscan_hold;
 extern u8  display_frame;
+extern u8  io_file_write;
 
 extern u8 DS4000ChooseGame(void);
 extern void CartLoad(void);
