@@ -1010,12 +1010,7 @@ void DS4000GameOptions(bool bIsGlobal)
 
 void ReadFileCRCAndConfig(void)
 {
-    // ----------------------------------------------------------------------------------
-    // Clear the entire ROM buffer[] - fill with 0xFF to emulate non-responsive memory
-    // ----------------------------------------------------------------------------------
-    memset(ROM_Memory, 0xFF, MAX_ROM_SIZE);
-
-    // Grab the all-important file CRC - this also loads the file into ROM_Memory[]
+    // Grab the all-important file CRC - this also decodes the cart into CartBuffer[]
     getfile_crc(gpFic[ucGameChoice].szName);
 
     FindConfig(gpFic[ucGameChoice].szName);    // Try to find keymap and config for this file...

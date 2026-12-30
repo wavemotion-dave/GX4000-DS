@@ -42,7 +42,6 @@ u32 DY = 0;
 
 
 u8 RAM_Memory[MAX_RAM_SIZE]     ALIGN(32) = {0};  // The Z80 Memory is normally 64K but we 'upgrade' to 128K
-u8 ROM_Memory[MAX_ROM_SIZE]     ALIGN(32) = {0};  // This is where we keep the raw untouched file as read from the SD card (.CPR raw)
 u8 CartBuffer[MAX_CART_SIZE]    ALIGN(32) = {0};  // And this is where we decode the .CPR to (binary ready to execute)
 
 s16 temp_offset   __attribute__((section(".dtcm"))) = 0;

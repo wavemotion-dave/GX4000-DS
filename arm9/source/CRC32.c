@@ -69,28 +69,87 @@ u32 getCRC32(u8 *buf, u32 size)
 
 
 // --------------------------------------------------------------------
-// Read the file in and compute CRC...
-// When this routine finishes, the file will be read into ROM_Memory[]
+// The file is streamed through this small buffer - the raw .CPR is
+// never held in memory as a whole.
+// --------------------------------------------------------------------
+static u8 IOBuf[16*1024] ALIGN(32);
+
+// Read up to len bytes, adding them to the CRC and file_size. They are
+// copied to dst unless dst is NULL. Returns the number of bytes read.
+static u32 ReadCrc(FILE *file, u8 *dst, u32 len, u32 *crc)
+{
+    u32 done = 0;
+
+    while (done < len)
+    {
+        u32 want = len - done;
+        if (want > sizeof(IOBuf)) want = sizeof(IOBuf);
+
+        u32 got = fread(IOBuf, 1, want, file);
+        if (got == 0) break;
+
+        for (u32 i=0; i < got; i++)
+        {
+            *crc = (*crc >> 8) ^ crc32_table[(*crc & 0xFF) ^ IOBuf[i]];
+        }
+
+        if (dst) memcpy(dst + done, IOBuf, got);
+        done += got;
+    }
+
+    file_size += done;
+    return done;
+}
+
+// --------------------------------------------------------------------
+// Read the .CPR in one pass: compute the CRC of the whole file and
+// decode the "cbNN" chunks straight into CartBuffer[] as we go.
 // --------------------------------------------------------------------
 u32 getFileCrc(const char* filename)
 {
-    u32 crc1 = 0;
-    int bytesRead1 = 0;
+    u32 crc = 0xFFFFFFFF;
+    u8 hdr[12];
 
-    // Read #1
     file_size = 0;
-    crc1 = 0xFFFFFFFF;
+    memset(CartBuffer, 0x00, MAX_CART_SIZE); // Missing banks read as 0x00
+
     FILE* file = fopen(filename, "rb");
     if (file == NULL) return 0;   // file_size stays 0
-    while ((bytesRead1 = fread(ROM_Memory, 1, MAX_ROM_SIZE, file)) > 0)
+
+    if ((ReadCrc(file, hdr, 12, &crc) == 12) && !memcmp(hdr, "RIFF", 4) && !memcmp(hdr+8, "AMS!", 4))
     {
-        file_size += bytesRead1;
-        for (int i=0; i < bytesRead1; i++)
+        while (ReadCrc(file, hdr, 8, &crc) == 8)
         {
-            crc1 = (crc1 >> 8) ^ crc32_table[(crc1 & 0xFF) ^ (u8)ROM_Memory[i]]; 
+            u32 size = hdr[4] | (hdr[5] << 8) | (hdr[6] << 16) | ((u32)hdr[7] << 24);
+            u32 copy = 0;
+            u8 *dst  = NULL;
+
+            if ((hdr[0] == 'c') && (hdr[1] == 'b') &&
+                (hdr[2] >= '0') && (hdr[2] <= '9') && (hdr[3] >= '0') && (hdr[3] <= '9'))
+            {
+                u32 bank = ((hdr[2] - '0') * 10) + (hdr[3] - '0');
+                if (bank < (MAX_CART_SIZE / 0x4000))
+                {
+                    dst  = CartBuffer + (bank * 0x4000);
+                    copy = (size > 0x4000) ? 0x4000 : size;
+                }
+            }
+
+            ReadCrc(file, dst, copy, &crc);
+            ReadCrc(file, NULL, size - copy, &crc);    // Skip anything we don't keep
+
+            // RIFF pads odd-sized chunks with a zero byte (some tools leave it out)
+            if (size & 1)
+            {
+                int c = fgetc(file);
+                if (c != EOF) ungetc(c, file);
+                if (c == 0) ReadCrc(file, NULL, 1, &crc);
+            }
         }
     }
+
+    ReadCrc(file, NULL, 0xFFFFFFFF, &crc); // The CRC covers the whole file
     fclose(file);
 
-    return ~crc1;
+    return ~crc;
 }
