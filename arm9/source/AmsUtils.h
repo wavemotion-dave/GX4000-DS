@@ -93,7 +93,7 @@ struct __attribute__((__packed__)) Config_t
     u8  picoGX;
     u8  crtcDriver;
     u8  frameSkip;
-    u8  reserved1;
+    u8  screenTop;
     u8  reserved2;
     u8  reserved3;
     u8  reserved4;

@@ -29,6 +29,7 @@ Features :
 * Emulates the Amstrad GX-4000 with Plus ASIC capabilities
 * Emulates a built-in 128K of RAM (normal GX-4000 is 64K but this lets you play a few more homebrew conversions)
 * Loads standard .CPR cartridge files up to 512K
+* PicoGX cartridge support - .CPR and .XPR files up to 1.5MB, plus game saves (see below)
 * Emulates CRTC Type 3 of the Plus ASIC - with provisions to handle split screen, rupture, smooth vertical scroll and a reasonable facsimile of smooth horizontal scroll.
 * Full button mapping - supporting all joystick buttons of the GX4000 as well as mapping buttons of several non-standard keyboard keys (mainly for the occasional CPR conversion that wasn't modified for joystick-only).
 
@@ -75,9 +76,23 @@ the scope of this readme file to get homebrew software running on your DS/DSi ha
 
 Loading Games :
 -----------------------
-Simply click on the Cartridge Slot on the lower graphic to pick your .CPR game. The game should load up and start playing within a second or two.
+Simply click on the Cartridge Slot on the lower graphic to pick your .CPR or .XPR game. The game should load up and start playing within a second or two.
 
 ![image](./extras/lower.png)
+
+PicoGX Support :
+-----------------------
+[PicoGX](https://github.com/Neo2003/PicoGX) is a modern cartridge for the CPC Plus and GX4000 which allows games
+larger than the usual 512K and lets them save their progress. GX4000-DS emulates both features:
+
+* **Large cartridges** - .CPR and .XPR files up to 1.5MB, seen by the game as three 512K blocks which it switches between.
+* **Game saves** - each game gets its own 16K save file, stored as `sav/<game name>.sav` in the same folder as the game. The `sav` folder is created for you the first time a game saves.
+
+There is a **PICOGX** option in the game configuration. It is ON by default for games larger than 512K and OFF for all others.
+If you have a game of 512K or less which uses PicoGX saves, turn it ON and save the configuration for that game.
+
+Note that a real PicoGX keeps its saves in a folder named `saves`, so you will need to copy the file across if you want
+to move your progress between real hardware and the emulator.
 
 Configuration and Key Mapping :
 -----------------------
@@ -96,7 +111,7 @@ The DS screen at 256x192 pixels is not a great match for the GX4000 which utiliz
 
 * Mode 0: 160x200 in 16 colors
 * Mode 1: 320x200 in 4 colors
-* Mode 1: 640x200 in 2 colors
+* Mode 2: 640x200 in 2 colors
 
 Further, the 200 vertical pixels is often extended via programming techniques that allow for even more vertical 
 resolution - I've seen some games like Bomb Jack Extra Sugar and the official Ocean Donkey Kong that utilize as
@@ -131,9 +146,17 @@ Known Issues :
 -----------------------
 * Sonic GX has some glitches - mainly in the title screen due to the numerous split-screen techniques used for the parallax scrolling. My emulator timing is not perfect... but the game is playable.
 * Meganolup has some missing menu text in the English version - that appears to be a bug in the actual EN release. Use the FR version.
+* Marco's Mission - the main character's head glitches when running and jumping.
+* PicoGX block switching is only performed on data reads. Real hardware will also switch when code is executed from the trigger addresses.
 
 Version History :
 -----------------------
+Version 1.1 - 31-Dec-2026 by wavemotion-dave
+* PicoGX support - .CPR and .XPR cartridges up to 1.5MB and game saves
+* Interrupt fixes for the Plus ASIC which cure jitter and flicker in games such as Midnight Run GX and Puto Zombie
+* Improved key support for CPC Plus conversions which didn't get the full GX4000 treatment
+* Cartridge loading now uses less memory
+
 Version 1.0a - 30-Dec-2026 by wavemotion-dave
 * Fix for .CPR loading to avoid Guru Meditations on DS
 
