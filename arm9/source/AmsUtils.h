@@ -1,5 +1,5 @@
 // =====================================================================================
-// Copyright (c) 2026 Dave Bernazzani (wavemotion-dave)
+// Copyright (c) 2026-2027 Dave Bernazzani (wavemotion-dave)
 //
 // Copying and distribution of this emulator, its source code and associated
 // readme files, with or without modification, are permitted in any medium without
@@ -34,9 +34,6 @@
 #define DPAD_DIAGONALS              1
 #define DPAD_SLIDE_N_GLIDE          2
 #define DPAD_CURSORS                3
-
-#define CRTC_DRV_NORMAL             0   // The more strict CRTC driver with semi-accurate Rupture handling
-#define CRTC_DRV_FORGIVING          1   // The more forgiving CRTC driver needed for some games
 
 extern u32 pre_inked_mode0[256];
 extern u32 pre_inked_mode1[256];
@@ -91,7 +88,7 @@ struct __attribute__((__packed__)) Config_t
     u8  dpad;
     u8  autoSize;
     u8  picoGX;
-    u8  crtcDriver;
+    u8  reserved1;
     u8  frameSkip;
     u8  screenTop;
     u8  reserved2;
@@ -150,6 +147,7 @@ extern u8   cpu_readport_ams(register unsigned short Port);
 extern void amstrad_reset(void);
 extern u32  amstrad_run(void);
 extern u8   picogx_save_dirty;
+extern u8   r52_lenient;
 extern void picogx_load_save(const char *cartName);
 extern void picogx_write_save(void);
 extern void getfile_crc(const char *path);

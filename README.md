@@ -36,7 +36,7 @@ Features :
 
 Copyright :
 -----------------------
-GX4000-DS is Copyright (c) 2026 Dave Bernazzani (wavemotion-dave)
+GX4000-DS is Copyright (c) 2026-2027 Dave Bernazzani (wavemotion-dave)
 
 Bits of pieces of this emulator have been glued and attached from 
 a large number of sources - along with a healthy amount of code by 
@@ -151,11 +151,12 @@ Known Issues :
 
 Version History :
 -----------------------
-Version 1.1 - 31-Dec-2026 by wavemotion-dave
-* PicoGX support - .CPR and .XPR cartridges up to 1.5MB and game saves
-* Interrupt fixes for the Plus ASIC which cure jitter and flicker in games such as Midnight Run GX and Puto Zombie
-* Improved key support for CPC Plus conversions which didn't get the full GX4000 treatment
-* Cartridge loading now uses less memory
+Version 1.1 - 01-Jan-2027 by wavemotion-dave
+* PicoGX support - .CPR and .XPR cartridges up to 1.5MB and 16K game saves.
+* Interrupt fixes for the Plus ASIC which cure jitter and flicker in games such as Midnight Run GX and Puto Zombie.
+* Improved key support for CPC Plus conversions which didn't get the full GX4000 treatment.
+* Forgiving CRTC driver retired as all known games test out fine with the true ASIC CRTC driver.
+* Cartridge loading now uses less overall memory and allows for future expansion.
 
 Version 1.0a - 30-Dec-2026 by wavemotion-dave
 * Fix for .CPR loading to avoid Guru Meditations on DS

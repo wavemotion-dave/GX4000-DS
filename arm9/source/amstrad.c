@@ -1,5 +1,5 @@
 // =====================================================================================
-// Copyright (c) 2026 Dave Bernazzani (wavemotion-dave)
+// Copyright (c) 2026-2027 Dave Bernazzani (wavemotion-dave)
 //
 // Copying and distribution of this emulator, its source code and associated
 // readme files, with or without modification, are permitted in any medium without
@@ -293,6 +293,7 @@ ITCM_CODE u8 amstrad_asic_read(u16 address)
 // -----------------------------------------------------------------------
 // Write a byte to the CPC Plus ASIC register/RAM address space.
 // -----------------------------------------------------------------------
+static u8 raster_irq_age    __attribute__((section(".dtcm"))) = 255;
 static void plus_irq_cancel_dma(u8 dcsr);
 
 ITCM_CODE void amstrad_asic_write(u16 address, u8 value)
@@ -429,6 +430,7 @@ ITCM_CODE void amstrad_asic_write(u16 address, u8 value)
 static void plus_irq_raise(u8 source)
 {
     plus_irq_pending |= source;
+    if (source == ASIC_SRC_RASTER) raster_irq_age = 0;
     if (CPU.IRequest == INT_NONE) CPU.IRequest = 0;   // Marker: INT line asserted (vector is made at acknowledge)
 }
 
@@ -438,6 +440,10 @@ static void plus_irq_raise(u8 source)
 // -----------------------------------------------------------------------
 static void plus_irq_cancel_raster(void)
 {
+    // Only drop a stale request. One raised in the last couple of lines is left alone: our timing
+    // is by scanline, and games which page ROMs with bit 4 set would lose a split (e.g. Xenomaw).
+    if (raster_irq_age <= 2) return;
+
     plus_irq_pending &= ~ASIC_SRC_RASTER;
     if (!plus_irq_pending) CPU.IRequest = INT_NONE;
 }
@@ -510,6 +516,8 @@ static void plus_asic_interrupt(u8 cause)
 // -----------------------------------------------------------------------
 void amstrad_asic_interrupt(u8 cause)
 {
+    if (cause == 6) raster_irq_age = 0;
+
     if (plus_asic_unlocked)
     {
         plus_asic_interrupt(cause);
@@ -620,6 +628,8 @@ u8 amstrad_asic_split_heavy(void)
 // -----------------------------------------------------------------------
 void amstrad_asic_check_raster(void)
 {
+    if (raster_irq_age < 255) raster_irq_age++;   // Scanlines since the last raster request
+
     if (!plus_asic_unlocked) return;
 
     if (plus_raster_line != 0 && plus_raster_vpos == plus_raster_line)

@@ -1,5 +1,5 @@
 // =====================================================================================
-// Copyright (c) 2026 Dave Bernazzani (wavemotion-dave)
+// Copyright (c) 2026-2027 Dave Bernazzani (wavemotion-dave)
 //
 // Copying and distribution of this emulator, its source code and associated
 // readme files, with or without modification, are permitted in any medium without
@@ -744,10 +744,10 @@ void SetDefaultGameConfig(void)
     myConfig.scaleY      = 200;                     // Scale the 200 pixels of display to the DS 200 (yes, there is only 192 so this will cut... use PAN UP/DN)
 
     myConfig.autoSize    = 1;                       // Default to Auto-Size the screen
-    myConfig.crtcDriver  = CRTC_DRV_NORMAL;         // Default is normal CRTC driver
     myConfig.frameSkip   = (isDSiMode() ? 0:1);     // DS-Lite has frameskip
     myConfig.picoGX      = picogx_cart;             // On by default only for carts over 512K
     myConfig.screenTop   = 0;                       // Top of visible screen - for games that use more than 256 overscan lines, this may be needed to show the bottom
+    myConfig.reserved1   = 0;
     myConfig.reserved2   = 0;
     myConfig.reserved3   = 0;
     myConfig.reserved4   = 1;
@@ -800,17 +800,6 @@ void ApplyGameTweaks(char *filename)
     static char szName[MAX_FILENAME_LEN+1];
     strcpy(szName, filename);
     for (int j=0; j<strlen(szName); j++) szName[j] = toupper(szName[j]);
-
-    if (strstr(szName, "HYPER DRIVE")   != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;   // Hyper Drive doesn't handle the normal CRTC driver well
-    if (strstr(szName, "HYPERDRIVE")    != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;   // Hyper Drive doesn't handle the normal CRTC driver well
-
-    if (strstr(szName, "YESOD")         != 0)   myConfig.crtcDriver = CRTC_DRV_FORGIVING;   // Yesod Doesn't handle the normal CRTC driver well
-
-    if (strstr(szName, "DIZZY3")        != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
-    if (strstr(szName, "DIZZY 3")       != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
-    if (strstr(szName, "DIZZY-III")     != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
-    if (strstr(szName, "DIZZY III")     != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
-    if (strstr(szName, "FANTASY WORLD") != 0)   myConfig.crtcDriver  = CRTC_DRV_FORGIVING;  // Dizzy 3 - R52 Interrupt Forgiving to remove slowdown
 
     if (strstr(szName, "MEGANOLUP")     != 0)   // This one needs some screen help...
     {
@@ -879,7 +868,6 @@ const struct options_t Option_Table[2][20] =
 {
     // Game Specific Configuration
     {
-        {"CRTC DRIVER",    {"NORMAL", "FORGIVING"},                                                                         &myConfig.crtcDriver,        2},
         {"PICOGX",         {"OFF", "ON"},                                                                                   &myConfig.picoGX,            2},
         {"AUTO SIZE",      {"OFF", "ON"},                                                                                   &myConfig.autoSize,          2},
         {"AUTO FIRE",      {"OFF", "ON"},                                                                                   &myConfig.autoFire,          2},
@@ -1022,6 +1010,13 @@ void ReadFileCRCAndConfig(void)
 
     picogx_load_save(gpFic[ucGameChoice].szName);
 
+    // Dizzy III loses music ticks when walking unless the VSYNC interrupt is more lenient
+    char name[MAX_FILENAME_LEN+1];
+    int len = 0;
+    for (; gpFic[ucGameChoice].szName[len] && (len < MAX_FILENAME_LEN); len++) name[len] = toupper((u8)gpFic[ucGameChoice].szName[len]);
+    name[len] = 0;
+    r52_lenient = (strstr(name, "DIZZY") && (strstr(name, "III") || strstr(name, "DIZZY3") || strstr(name, "DIZZY 3") || strstr(name, "FANTASY"))) ? 1:0;
+
     FindConfig(gpFic[ucGameChoice].szName);    // Try to find keymap and config for this file...
 }
 
@@ -1079,7 +1074,7 @@ u32 ReadFileCarefully(char *filename, u8 *buf, u32 buf_size, u32 buf_offset)
 //*****************************************************************************
 // Displays a message on the screen
 //*****************************************************************************
-void DSPrint(int iX,int iY,int iScr,char *szMessage)
+ITCM_CODE void DSPrint(int iX,int iY,int iScr,char *szMessage)
 {
   u16 *pusScreen,*pusMap;
   u16 usCharac;

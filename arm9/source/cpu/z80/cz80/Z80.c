@@ -389,7 +389,7 @@ void ResetZ80(Z80 *R)
 /** IntZ80() *************************************************/
 /** This function will generate interrupt of given vector.  **/
 /*************************************************************/
-void IntZ80(Z80 *R,word Vector)
+ITCM_CODE void IntZ80(Z80 *R,word Vector)
 {
     /* If HALTed, take CPU off HALT instruction */
     if(CPU.IFF&IFF_HALT) { CPU.PC.W++;CPU.IFF&=~IFF_HALT; }
@@ -614,7 +614,7 @@ void ExecOneInstruction(void)
 // The Enable Interrupt is delayed 1 M1 instruction. The Amstrad CPC Gate
 // Array will hold onto the interrupt indefinitely so we can fire it here...
 // ------------------------------------------------------------------------
-void EI_Enable(void)
+ITCM_CODE void EI_Enable(void)
 {
    ExecOneInstruction();
    CPU.IFF=(CPU.IFF&~IFF_EI)|IFF_1;
