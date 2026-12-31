@@ -566,11 +566,17 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     // -----------------------------------------------------------------------
     if (isDSiMode() && !myConfig.frameSkip)
     {
-        vidBufDS = (u32*)(((u32)(emuTotFrames & 1) ? PING_A:PING_B) + (current_ds_line * 512));
+        if (current_ds_line >= myConfig.screenTop)
+            vidBufDS = (u32*)(((u32)(emuTotFrames & 1) ? PING_A:PING_B) + ((current_ds_line-myConfig.screenTop) * 512));
+        else
+            vidBufDS = (u32*)(((u32)(emuTotFrames & 1) ? PING_A:PING_B) + (0 * 512));
     }
     else
     {
-        vidBufDS = (u32*)(0x06000000 + (current_ds_line * 512));
+        if (current_ds_line >= myConfig.screenTop)
+            vidBufDS = (u32*)(0x06000000 + ((current_ds_line-myConfig.screenTop) * 512));
+        else
+            vidBufDS = (u32*)(0x06000000 + (0 * 512)); 
     }
 
     // --------------------------------------------------
@@ -612,7 +618,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
     // max) and the frame is not being skipped. Lines above 0 (negative
     // current_ds_line) are not visible, but the CRTC timing above still ran.
     // -----------------------------------------------------------------------
-    if ((current_ds_line & 0xFFFFFF00) == 0)
+    if (((current_ds_line-myConfig.screenTop) & 0xFFFFFF00) == 0)
     {
         if (display_frame)
         {

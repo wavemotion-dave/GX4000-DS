@@ -45,6 +45,7 @@ u8 RAM_Memory[MAX_RAM_SIZE]     ALIGN(32) = {0};  // The Z80 Memory is normally 
 u8 CartBuffer[MAX_CART_SIZE]    ALIGN(32) = {0};  // And this is where we decode the .CPR to (binary ready to execute)
 
 s16 temp_offset   __attribute__((section(".dtcm"))) = 0;
+s16 perm_offset   __attribute__((section(".dtcm"))) = 0;
 u16 slide_dampen  __attribute__((section(".dtcm"))) = 0;
 u8 offset_allowed __attribute__((section(".dtcm"))) = 1;
 u8 pause_pressed  __attribute__((section(".dtcm"))) = 0;
@@ -108,20 +109,21 @@ u16 keyCoresp[MAX_KEY_OPTIONS] __attribute__((section(".dtcm"))) = {
     META_KBD_PAUSE,     // 6
     META_KBD_PAN_UP,    // 7
     META_KBD_PAN_DN,    // 8
+    META_KBD_PAN_TOG,   // 9
     
     // And the 'Fake Keyboard' keys... 
-    META_KBD_0,         // 9
-    META_KBD_1,         // 10
-    META_KBD_2,         // 11
-    META_KBD_N,         // 12
-    META_KBD_R,         // 13
-    META_KBD_S,         // 14
-    META_KBD_X,         // 15
-    META_KBD_Y,         // 16
-    META_KBD_Z,         // 17
-    META_KBD_SPC,       // 18
-    META_KBD_RTN,       // 19
-    META_KBD_ESC,       // 20
+    META_KBD_0,         // 10
+    META_KBD_1,         // 11
+    META_KBD_2,         // 12
+    META_KBD_N,         // 13
+    META_KBD_R,         // 14
+    META_KBD_S,         // 15
+    META_KBD_X,         // 16
+    META_KBD_Y,         // 17
+    META_KBD_Z,         // 18
+    META_KBD_SPC,       // 19
+    META_KBD_RTN,       // 20
+    META_KBD_ESC,       // 21
 };
 
 // ------------------------------------------------------------
@@ -316,6 +318,7 @@ void ResetAmstrad(void)
 
   bottom_screen  = 0;
   temp_offset    = 0;
+  perm_offset    = 0;
   offset_allowed = 1;
   pause_pressed  = 0;
   bInMainMenu    = 0;
@@ -763,13 +766,13 @@ void DS4000_main(void)
             {
                 if (bWasOffsetShift) dampen = 1; else dampen = 10;
                 bWasOffsetShift = 1;
-                myConfig.offsetY++;
+                if (myConfig.offsetY < 64) myConfig.offsetY++;
             }
             else if (nds_key & KEY_DOWN)
             {
                 if (bWasOffsetShift) dampen = 1; else dampen = 10;
                 bWasOffsetShift = 1;
-                if (myConfig.offsetY > -32) myConfig.offsetY--;
+                if (myConfig.offsetY > 0) myConfig.offsetY--;
             }
             else if (nds_key & KEY_LEFT)
             {
@@ -884,6 +887,7 @@ void DS4000_main(void)
                            if (keyCoresp[myConfig.keymap[i]] == META_KBD_PAUSE)     {pause_pressed = 10;}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_PAN_UP)    {temp_offset = -myConfig.offsetY;slide_dampen = 15;}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_PAN_DN)    {temp_offset = (max_offset_y-myConfig.offsetY); if (temp_offset < 20) temp_offset = 20; slide_dampen = 15;}
+                      else if (keyCoresp[myConfig.keymap[i]] == META_KBD_PAN_TOG)   {if (offset_allowed) {offset_allowed = 0; if (perm_offset) perm_offset = 0; else perm_offset = -myConfig.offsetY;}}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_0)         {kbd_key = '0';}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_1)         {kbd_key = '1';}
                       else if (keyCoresp[myConfig.keymap[i]] == META_KBD_2)         {kbd_key = '2';}
@@ -1171,7 +1175,7 @@ ITCM_CODE void irqVBlank(void)
     }
 
     int cxBG = ((s16)myConfig.offsetX << 8);
-    int cyBG = (s16)(offset_y+temp_offset) << 8;
+    int cyBG = (s16)(offset_y+temp_offset+perm_offset) << 8;
     int xdxBG = ((320 / myConfig.scaleX) << 8) | (320 % myConfig.scaleX) ;
     int ydyBG = ((200 / myConfig.scaleY) << 8) | (200 % myConfig.scaleY);
 

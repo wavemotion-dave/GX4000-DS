@@ -868,35 +868,35 @@ void FindConfig(char *filename)
 struct options_t
 {
     const char  *label;
-    const char  *option[22];
+    const char  *option[25];
     u8          *option_val;
     u8           option_max;
 };
 
-#define KEY_OPTIONS "JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN", "KEY 0", "KEY 1", "KEY 2", "KEY N", "KEY R", "KEY S", "KEY X", "KEY Y", "KEY Z", "KEY SPACE", "KEY RETURN", "KEY ESC"
+#define KEY_OPTIONS "JOY UP", "JOY DOWN", "JOY LEFT", "JOY RIGHT", "FIRE B1", "FIRE B2", "PAUSE", "PAN UP", "PAN DOWN", "PAN TOGGLE", "KEY 0", "KEY 1", "KEY 2", "KEY N", "KEY R", "KEY S", "KEY X", "KEY Y", "KEY Z", "KEY SPACE", "KEY RETURN", "KEY ESC"
 
 const struct options_t Option_Table[2][20] =
 {
     // Game Specific Configuration
     {
-        {"CRTC DRIVER",    {"NORMAL", "FORGIVING"},                                                 &myConfig.crtcDriver,        2},
-        {"PICOGX",         {"OFF", "ON"},                                                           &myConfig.picoGX,            2},
-        {"AUTO SIZE",      {"OFF", "ON"},                                                           &myConfig.autoSize,          2},
-        {"AUTO FIRE",      {"OFF", "ON"},                                                           &myConfig.autoFire,          2},
-        {"FRAME SKIP",     {"OFF", "ON"},                                                           &myConfig.frameSkip,         2},
-        {"SCREEN TOP",     {"0","+1","+2","+3","+4","+5","+6","+7","+8","+9","+10","+11","+12"},    &myConfig.screenTop,         13},
-        {"NDS D-PAD",      {"NORMAL", "DIAGONALS", "SLIDE-N-GLIDE", "CURSORS"},                     &myConfig.dpad,              4},
-        {"A BUTTON",       {KEY_OPTIONS},                                                           &myConfig.keymap[4],         MAX_KEY_OPTIONS},
-        {"B BUTTON",       {KEY_OPTIONS},                                                           &myConfig.keymap[5],         MAX_KEY_OPTIONS},
-        {"X BUTTON",       {KEY_OPTIONS},                                                           &myConfig.keymap[6],         MAX_KEY_OPTIONS},
-        {"Y BUTTON",       {KEY_OPTIONS},                                                           &myConfig.keymap[7],         MAX_KEY_OPTIONS},
-        {"START",          {KEY_OPTIONS},                                                           &myConfig.keymap[8],         MAX_KEY_OPTIONS},
-        {"SELECT",         {KEY_OPTIONS},                                                           &myConfig.keymap[9],         MAX_KEY_OPTIONS},
-        {"KEYBD BRIGHT",   {"MAX BRIGHT", "DIM", "DIMMER", "DIMMEST"},                              &myGlobalConfig.keyboardDim, 4},
-#if 1           
-        {"DEBUGGER",       {"OFF", "FPS", "DEBUG", "FULL DEBUG"},                                   &myGlobalConfig.debugger,    4},
-#endif                                                                                                    
-        {NULL,             {"",      ""},                                                           NULL,                        1},
+        {"CRTC DRIVER",    {"NORMAL", "FORGIVING"},                                                                         &myConfig.crtcDriver,        2},
+        {"PICOGX",         {"OFF", "ON"},                                                                                   &myConfig.picoGX,            2},
+        {"AUTO SIZE",      {"OFF", "ON"},                                                                                   &myConfig.autoSize,          2},
+        {"AUTO FIRE",      {"OFF", "ON"},                                                                                   &myConfig.autoFire,          2},
+        {"FRAME SKIP",     {"OFF", "ON"},                                                                                   &myConfig.frameSkip,         2},
+        {"SCREEN TOP",     {"0","+1","+2","+3","+4","+5","+6","+7","+8","+9","+10","+11","+12","+13","+14","+15","+16"},    &myConfig.screenTop,         17},
+        {"NDS D-PAD",      {"NORMAL", "DIAGONALS", "SLIDE-N-GLIDE", "CURSORS"},                                             &myConfig.dpad,              4},
+        {"A BUTTON",       {KEY_OPTIONS},                                                                                   &myConfig.keymap[4],         MAX_KEY_OPTIONS},
+        {"B BUTTON",       {KEY_OPTIONS},                                                                                   &myConfig.keymap[5],         MAX_KEY_OPTIONS},
+        {"X BUTTON",       {KEY_OPTIONS},                                                                                   &myConfig.keymap[6],         MAX_KEY_OPTIONS},
+        {"Y BUTTON",       {KEY_OPTIONS},                                                                                   &myConfig.keymap[7],         MAX_KEY_OPTIONS},
+        {"START",          {KEY_OPTIONS},                                                                                   &myConfig.keymap[8],         MAX_KEY_OPTIONS},
+        {"SELECT",         {KEY_OPTIONS},                                                                                   &myConfig.keymap[9],         MAX_KEY_OPTIONS},
+        {"KEYBD BRIGHT",   {"MAX BRIGHT", "DIM", "DIMMER", "DIMMEST"},                                                      &myGlobalConfig.keyboardDim, 4},
+#if 1                                   
+        {"DEBUGGER",       {"OFF", "FPS", "DEBUG", "FULL DEBUG"},                                                           &myGlobalConfig.debugger,    4},
+#endif                                                                                                                            
+        {NULL,             {"",      ""},                                                                                   NULL,                        1},
     },
 };
 
