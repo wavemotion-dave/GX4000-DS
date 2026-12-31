@@ -962,7 +962,7 @@ ITCM_CODE u8 crtc_render_screen_line(void)
                 // ---------------------------------------------------------------------------------------
                 if (plus_fix_prev)
                 {
-                    memcpy(spriteLine - 512, spriteLine, 384);
+                    if (current_ds_line > 0) memcpy(spriteLine - 512, spriteLine, 384); // Nothing above line 0
                     plus_fix_prev = 0;
                 }
             }

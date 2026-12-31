@@ -614,7 +614,7 @@ void ExecOneInstruction(void)
 // The Enable Interrupt is delayed 1 M1 instruction. The Amstrad CPC Gate
 // Array will hold onto the interrupt indefinitely so we can fire it here...
 // ------------------------------------------------------------------------
-ITCM_CODE void EI_Enable(void)
+void EI_Enable(void)
 {
    ExecOneInstruction();
    CPU.IFF=(CPU.IFF&~IFF_EI)|IFF_1;

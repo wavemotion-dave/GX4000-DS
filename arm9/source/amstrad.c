@@ -293,6 +293,8 @@ ITCM_CODE u8 amstrad_asic_read(u16 address)
 // -----------------------------------------------------------------------
 // Write a byte to the CPC Plus ASIC register/RAM address space.
 // -----------------------------------------------------------------------
+static void plus_irq_cancel_dma(u8 dcsr);
+
 ITCM_CODE void amstrad_asic_write(u16 address, u8 value)
 {
     u16 offset = address - 0x4000;
@@ -392,6 +394,7 @@ ITCM_CODE void amstrad_asic_write(u16 address, u8 value)
             {
                 u8 status = old_dma_status;
                 status &= ~(value & 0x70);
+                plus_irq_cancel_dma(value);
                 plus_asic_ram[0x2C0F] = (status & 0xF8) | (value & 0x07);
                 break;
             }
@@ -439,6 +442,18 @@ static void plus_irq_cancel_raster(void)
     if (!plus_irq_pending) CPU.IRequest = INT_NONE;
 }
 
+// -----------------------------------------------------------------------
+// Writing a 1 to a DCSR (&6C0F) DMA flag also withdraws that channel's
+// interrupt request if the Z80 has not yet taken it.
+// -----------------------------------------------------------------------
+static void plus_irq_cancel_dma(u8 dcsr)
+{
+    if (dcsr & 0x40) plus_irq_pending &= ~ASIC_SRC_DMA0;
+    if (dcsr & 0x20) plus_irq_pending &= ~ASIC_SRC_DMA1;
+    if (dcsr & 0x10) plus_irq_pending &= ~ASIC_SRC_DMA2;
+    if (!plus_irq_pending && (CPU.IRequest == 0)) CPU.IRequest = INT_NONE;
+}
+
 // Called from IntZ80() when the Z80 accepts a maskable interrupt. Returns the vector.
 // -----------------------------------------------------------------------
 // Acknowledge an ASIC interrupt and return the selected vector.
@@ -452,6 +467,10 @@ u16 amstrad_asic_acknowledge(u16 vector)
     else if (plus_irq_pending & ASIC_SRC_DMA2)   {cause = 0; plus_irq_pending &= ~ASIC_SRC_DMA2;}
     else if (plus_irq_pending & ASIC_SRC_DMA1)   {cause = 2; plus_irq_pending &= ~ASIC_SRC_DMA1;}
     else                                         {cause = 4; plus_irq_pending &= ~ASIC_SRC_DMA0;}
+
+    // DCSR (&6C0F) bit 7 tells the handler if the interrupt it is servicing is the raster one
+    if (cause == 6) plus_asic_ram[0x2C0F] |= 0x80;
+    else            plus_asic_ram[0x2C0F] &= ~0x80;
 
     // Anything still waiting keeps the INT line asserted - it will fire again at the next EI/RETI
     if (plus_irq_pending) CPU.IRequest = 0;
@@ -477,10 +496,6 @@ void amstrad_asic_deliver_irq(void)
 // -----------------------------------------------------------------------
 static void plus_asic_interrupt(u8 cause)
 {
-    // The DCSR (&6C0F) raster flag follows the last interrupt cause just as before
-    if (cause == 6) plus_asic_ram[0x2C0F] |= 0x80;
-    else            plus_asic_ram[0x2C0F] &= ~0x80;
-
     switch (cause)
     {
         case 6:  plus_irq_raise(ASIC_SRC_RASTER); break;
