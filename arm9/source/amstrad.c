@@ -354,8 +354,10 @@ ITCM_CODE void amstrad_asic_write(u16 address, u8 value)
             case 0x6801:
             {
                 plus_split_line = value;
-                if (plus_split_writes < 255) plus_split_writes++;
                 u16 lr = (u16)(((VCC & 31) << 3) | (VLC & 7));                      // last scanline rendered
+                // Only count writes which name a line that has already been drawn (the Sonic GX case).
+                // Splits set up ahead of their line, even every scanline (Lotus GX), keep normal timing.
+                if (value && (lr >= value) && (plus_split_writes < 255)) plus_split_writes++;
                 plus_split_wr_eval = (lr == plus_split_last_eval) ? (lr + 1) : lr;  // already checked? then the next line's check is the first to see it
                 break;
             }

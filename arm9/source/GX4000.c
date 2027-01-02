@@ -1176,7 +1176,7 @@ ITCM_CODE void irqVBlank(void)
 
     int cxBG = ((s16)myConfig.offsetX << 8);
     int cyBG = (s16)(offset_y+temp_offset+perm_offset) << 8;
-    int xdxBG = ((320 / myConfig.scaleX) << 8) | (320 % myConfig.scaleX) ;
+    int xdxBG = ((320 / myConfig.scaleX) << 8) | (320 % myConfig.scaleX);
     int ydyBG = ((200 / myConfig.scaleY) << 8) | (200 % myConfig.scaleY);
 
     // ---------------------------------------------------------------

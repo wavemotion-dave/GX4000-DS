@@ -151,6 +151,10 @@ Known Issues :
 
 Version History :
 -----------------------
+Version 1.1a - 02-Jan-2027 by wavemotion-dave
+* Fixed instruction timing on 3 XX codes to improve accuracy.
+* Fixed split timing to the new Lotus GX plays properly.
+
 Version 1.1 - 01-Jan-2027 by wavemotion-dave
 * PicoGX support - .CPR and .XPR cartridges up to 1.5MB and 16K game saves.
 * Interrupt fixes for the Plus ASIC which cure jitter and flicker in games such as Midnight Run GX and Puto Zombie.
